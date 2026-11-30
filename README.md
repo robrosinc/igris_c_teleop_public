@@ -28,7 +28,7 @@ igris_c_teleop
    └─ outputs
         ├─ ROS 2  reference motion frame  ──>  igris_c_inference_node  ──>  robot (lowcmd)
         ├─ DDS    hand command            ──>  robot
-        ├─ DDS    walk velocity (cmd_vel) ──>  robot   (thumbsticks; consumed in walk mode)
+        ├─ DDS    walk velocity (cmd_vel) ──>  robot   (with --walk_dds; consumed in walk mode)
         ├─ DDS    control-mode request    ──>  robot   (controller buttons)
         └─ DDS    motion feedback         ──>  headset HUD (via vr-link-stream)
 
@@ -117,8 +117,9 @@ Controller input is read only while the headset is Active. Right A belongs to th
 | Left thumbstick | walk forward / backward, step left / right |
 | Right thumbstick left / right | turn left / right |
 
-The thumbsticks publish a walk velocity (`cmd_vel`, up to 0.5 m/s and 0.8 rad/s). The robot uses
-it in walk mode and ignores it in low-level joint control. `--no_walk_dds` disables it.
+By default the producer leaves `cmd_vel` to external controls such as the phone GUI.
+Add `--walk_dds` to the teleop or producer command to publish thumbstick velocity in walk mode
+(up to 0.5 m/s and 0.8 rad/s).
 
 ## Reference shaping
 
@@ -154,7 +155,7 @@ Before the first use on hardware, and after bumping a submodule or the SDK wheel
    Pause / Resume in simulation before the robot: that reference is not ramped by default.
 5. Bare hands: cover one hand. That arm stays still while the rest follows; it ramps back
    smoothly after uncovering.
-6. Walk velocity, torque off first: push each thumbstick axis and read `cmd_vel` on the bridge:
+6. Walk velocity, torque off first: enable `--walk_dds`, push each thumbstick axis and read `cmd_vel` on the bridge:
    left forward gives +vx, left left gives +vy, right left gives +yaw rate, release gives 0.
    Only then, in walk mode with torque on and a clear floor.
 7. Viewer: with `--measure_fps` the log still reports `loop` about 100 Hz with the window open.

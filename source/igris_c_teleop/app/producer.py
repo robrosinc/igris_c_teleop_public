@@ -20,7 +20,7 @@ Pipeline::
            -> RetargetFrameDdsPublisher (--target isaac)            <ns>/teleop/retarget_frame (DDS Joy_: frame + active
                                                                     state) -> hit-igris-c-integration sim_robot
       -> HandTargets -> HandCmdDdsPublisher                         <ns>/handcmd (DDS HandCmd, fingers bypass the policy)
-      -> ThumbstickWalk -> CmdVelDdsPublisher (--no_walk_dds)       <ns>/cmd_vel (DDS TwistStamped: left stick -> vx/vy,
+      -> ThumbstickWalk -> CmdVelDdsPublisher (--walk_dds)          <ns>/cmd_vel (DDS TwistStamped: left stick -> vx/vy,
                                                                     right stick -> yaw rate, the robot's gamepad layout and
                                                                     numbers; the robot's walk mode consumes it, the
                                                                     low-level policy ignores it)
@@ -51,12 +51,12 @@ Controller buttons (rising edge, once per press, while the skeleton is connected
   right thumbstick click -> joint position hold (stop), left thumbstick click -> preset HOME.
   Right A is consumed by the headset. While the headset is Paused it re-sends a frozen snapshot,
   so buttons are only detectable while Active. ``--no_mode_events`` disables all three.
-Thumbsticks (walk velocity, while Active): left forward/back -> vx, left left/right -> vy, right
+Thumbsticks (walk velocity, with --walk_dds while Active): left forward/back -> vx, left left/right -> vy, right
   left/right -> yaw rate, as on the robot's gamepad (uplink/walk.py). cmd_vel streams at the producer
   rate while Active and one stop sample goes out when the headset pauses, the skeleton is lost or the
   producer exits (the robot's controller also zeroes it after 500 ms without a sample).
 
-DDS outputs are ON by default (``--no_dds`` for a ROS-only session, e.g. with ``--replay_vrs1``;
+The DDS transport is ON by default (``--no_dds`` for a ROS-only session, e.g. with ``--replay_vrs1``;
 not with ``--target isaac``, whose reference travels on DDS).
 They move the robot and change its control mode: ROBROS hardware approval and the verification
 plan in README.md apply before running against the robot. The controller relay on
@@ -235,7 +235,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     dds.add_argument("--no_motion_feedback_dds", action="store_true", help="Do not publish the motion feedback on DDS.")
 
     walk = parser.add_argument_group("walk velocity (cmd_vel from the thumbsticks, robot walk mode)")
-    walk.add_argument("--no_walk_dds", action="store_true", help="Do not publish cmd_vel (thumbsticks ignored).")
+    walk_flags = walk.add_mutually_exclusive_group()
+    walk_flags.add_argument("--walk_dds", action="store_true", help="Publish thumbstick walk velocity on DDS (off by default).")
+    walk_flags.add_argument("--no_walk_dds", dest="walk_dds", action="store_false", help=argparse.SUPPRESS)
+    walk.set_defaults(walk_dds=False)
     walk.add_argument("--cmd_vel_dds_topic", type=str, default=DEFAULT_CMD_VEL_TOPIC, help="Bare TwistStamped topic (resolved under the namespace).")
     walk.add_argument("--walk_max_linear", type=float, default=DEFAULT_MAX_LINEAR, help="Walk speed (vx, vy) at full left-stick deflection (m/s); gamepad kMaxLinear.")
     walk.add_argument("--walk_max_yaw_rate", type=float, default=DEFAULT_MAX_YAW_RATE, help="Turn rate at full right-stick deflection (rad/s); gamepad kMaxAngular.")
@@ -481,7 +484,7 @@ def main(argv: list[str] | None = None) -> int:
                 if control is not None
                 else "; control-mode requests disabled (--no_mode_events)",
             )
-            if not args.no_walk_dds:
+            if args.walk_dds:
                 walk_dds = CmdVelDdsPublisher(channel, args.cmd_vel_dds_topic)
                 logger.warning(
                     "cmd_vel on %s at %.0f Hz while Active (left stick vx/vy<=%.2f m/s; right stick yaw<=%.2f rad/s; "
