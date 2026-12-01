@@ -1,7 +1,7 @@
 [submodule "thirdparty/gmr"]
 	path = thirdparty/gmr
-	url = https://github.com/robrosinc/GMR
+	url = git@github.com:robrosinc/GMR.git
 	branch = origin/main
 [submodule "thirdparty/vr_link"]
 	path = thirdparty/vr_link
-	url = https://github.com/robrosinc/vr_link
+	url = git@github.com:robrosinc/vr_link.git
