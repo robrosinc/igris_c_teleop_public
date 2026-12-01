@@ -62,12 +62,12 @@ pixi run test-ros         # real rclpy round trip
 
 ## Run
 
-Start order matters: the inference node exits if it receives no frames within 5 s, and this
-producer publishes nothing until a headset skeleton is connected.
+Start the PC side first, then the headset. Neither program has a start-up deadline: this producer
+publishes nothing until a headset skeleton is connected, and the inference node waits until
+reference frames arrive.
 
 1. Start the robot controller / bridge (DDS `lowstate`, `handcmd`, control-mode service).
-2. Start the teleop session and put the headset in **Active**. Wait for
-   `VR skeleton connected` in the log.
+2. Start the teleop session.
    ```bash
    pixi run teleop -- --dds_namespace igris_c_<unit> --dds_domain_id <id> --ros_domain_id <id> --target robot
    ```
@@ -86,6 +86,8 @@ producer publishes nothing until a headset skeleton is connected.
    `/gmr/teleop/retarget_frame`, runs the policy and sends the joint command to the robot. It is
    a separate repository: see
    [igris_c_inference_public](https://github.com/robrosinc/igris_c_inference_public).
+4. Put on the headset, start `vr_system` and put it in **Active**. Wait for
+   `VR skeleton connected` in the log.
 
 The startup log prints the resolved topic names and domain ids. Compare them with what the robot
 bridge and the inference node actually use before trusting a silent run.
