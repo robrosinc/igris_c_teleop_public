@@ -319,3 +319,70 @@ def test_every_other_target_publishes_the_reference_on_ros_only(monkeypatch, mod
     assert constructed == []  # no DDS retarget publisher: nothing new on the robot's DDS network
     assert _meta(ros, "source_timestamp_ns") == stamps
     assert ros.active_calls[:2] == [False, True] and ros.active_calls[-1] is False
+
+
+# --- walk velocity (cmd_vel): silent while the sticks are idle, stop burst after the last push ---------------
+
+
+class _RecordingCmdVelDds:
+    def __init__(self, channel, topic: str) -> None:
+        self.resolved_topic = channel.resolve(topic)
+        self.samples: list = []
+        self.published = 0
+        self.rejected = 0
+
+    def publish(self, velocity, stamp: float) -> None:
+        del stamp
+        self.samples.append(velocity)
+        self.published += 1
+
+    def close(self) -> None:
+        pass
+
+
+def _run_walk(monkeypatch, model, keyframe_qpos, left_sticks, extra_args=()):
+    """Active records with the given left-stick (x, y) per tick; returns every cmd_vel sample written."""
+
+    from vr_link.types import ControllerInput
+
+    constructed = []
+
+    def _publisher(channel, topic):
+        constructed.append(_RecordingCmdVelDds(channel, topic))
+        return constructed[-1]
+
+    stamps = [(1000 + 10 * index) * MS for index in range(len(left_sticks))]
+    states = [
+        dataclasses.replace(state, left_input=ControllerInput(thumbstick=stick))
+        for state, stick in zip(_active_records(stamps), left_sticks)
+    ]
+    monkeypatch.setattr(producer, "DdsChannel", _FakeDdsChannel)
+    monkeypatch.setattr(producer, "HandCmdDdsPublisher", _RecordingHandDds)
+    monkeypatch.setattr(producer, "CmdVelDdsPublisher", _publisher)
+    walk_args = [arg for arg in DDS_ARGS if arg != "--no_walk_dds"]
+    _run(monkeypatch, model, keyframe_qpos, states, extra_args, base_args=walk_args)
+    (walk_dds,) = constructed
+    return walk_dds.samples
+
+
+def test_walk_is_silent_while_idle_and_sends_a_stop_burst_on_release(monkeypatch, model, keyframe_qpos):
+    from igris_c_teleop.uplink.walk import DEFAULT_STOP_SAMPLES, WALK_STOP, WalkVelocity
+
+    idle, forward = (0.0, 0.0), (0.0, 1.0)
+    samples = _run_walk(monkeypatch, model, keyframe_qpos, [idle] * 3 + [forward] * 3 + [idle] * 8)
+    assert samples == [WalkVelocity(vx=0.5)] * 3 + [WALK_STOP] * DEFAULT_STOP_SAMPLES
+
+
+def test_walk_exit_while_pushed_completes_the_stop_burst(monkeypatch, model, keyframe_qpos):
+    from igris_c_teleop.uplink.walk import DEFAULT_STOP_SAMPLES, WALK_STOP, WalkVelocity
+
+    # Script end: one disconnected tick (first stop sample), then the teardown sends the rest.
+    samples = _run_walk(monkeypatch, model, keyframe_qpos, [(0.0, 1.0)] * 3)
+    assert samples == [WalkVelocity(vx=0.5)] * 3 + [WALK_STOP] * DEFAULT_STOP_SAMPLES
+
+
+def test_walk_stream_idle_streams_zeros_while_active(monkeypatch, model, keyframe_qpos):
+    from igris_c_teleop.uplink.walk import DEFAULT_STOP_SAMPLES, WALK_STOP
+
+    samples = _run_walk(monkeypatch, model, keyframe_qpos, [(0.0, 0.0)] * 3, ["--walk_stream_idle"])
+    assert samples == [WALK_STOP] * (3 + DEFAULT_STOP_SAMPLES)

@@ -53,8 +53,10 @@ Controller buttons (rising edge, once per press, while the skeleton is connected
   so buttons are only detectable while Active. ``--no_mode_events`` disables all three.
 Thumbsticks (walk velocity, while Active): left forward/back -> vx, left left/right -> vy, right
   left/right -> yaw rate, as on the robot's gamepad (uplink/walk.py). cmd_vel streams at the producer
-  rate while Active and one stop sample goes out when the headset pauses, the skeleton is lost or the
-  producer exits (the robot's controller also zeroes it after 500 ms without a sample).
+  rate only while a stick is outside its deadzone; after the last such sample (release, pause, skeleton
+  loss, exit) 5 stop samples go out, then nothing, so idle sticks leave the robot's single walk lane to
+  the phone app or the gamepad (the robot's controller also zeroes it after 500 ms without a sample).
+  ``--walk_stream_idle`` streams zeros for the whole Active time as before.
 
 DDS outputs are ON by default (``--no_dds`` for a ROS-only session, e.g. with ``--replay_vrs1``;
 not with ``--target isaac``, whose reference travels on DDS).
@@ -115,7 +117,14 @@ from ..shaping.converge import (
 )
 from ..uplink.controller import ConnectionSessions, ControllerEvents
 from ..uplink.source_timing import SourceTick, SourceTimeline
-from ..uplink.walk import DEFAULT_DEADZONE, DEFAULT_MAX_LINEAR, DEFAULT_MAX_YAW_RATE, WALK_STOP, ThumbstickWalk
+from ..uplink.walk import (
+    DEFAULT_DEADZONE,
+    DEFAULT_MAX_LINEAR,
+    DEFAULT_MAX_YAW_RATE,
+    WALK_STOP,
+    ThumbstickWalk,
+    WalkStream,
+)
 from ..uplink.vrs1_source import DEFAULT_POSE_PORT, Vrs1FileSource, build_human_data, open_live_device, skeleton_complete
 from .targets import DEFAULT_TARGET, TARGETS, reference_over_dds
 from .viewer import DEFAULT_VIEWER_FPS, ReferenceViewer
@@ -242,6 +251,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     walk.add_argument("--walk_deadzone", type=float, default=DEFAULT_DEADZONE, help="Stick deadzone in [0, 1): radial on the left stick, scalar on the right; gamepad kDeadzone.")
     walk.add_argument("--walk_invert_lateral", action="store_true", help="Flip the left-stick x -> vy sign.")
     walk.add_argument("--walk_invert_yaw", action="store_true", help="Flip the right-stick x -> yaw rate sign.")
+    walk.add_argument(
+        "--walk_stream_idle",
+        action="store_true",
+        help="Stream cmd_vel for the whole Active time, zeros included (behaviour before 2026-12-01). Idle zeros "
+        "overwrite the phone app or gamepad walk command on the robot.",
+    )
 
     converge = parser.add_argument_group("convergence ramp (reference starts at the robot's measured pose)")
     converge.add_argument("--no_converge", action="store_true", help="Disable the ramp: the reference jumps to the operator as before.")
@@ -373,6 +388,7 @@ def main(argv: list[str] | None = None) -> int:
             invert_lateral=args.walk_invert_lateral,
             invert_yaw=args.walk_invert_yaw,
         )
+        walk_stream = WalkStream(stream_idle=args.walk_stream_idle)
     except ValueError as exc:
         raise SystemExit(f"--walk_*: {exc}") from exc
     arm_hold = ArmHold(
@@ -436,7 +452,6 @@ def main(argv: list[str] | None = None) -> int:
     ros: RetargetFrameRosPublisher | None = None
     device = None
     stop = False
-    walk_streaming = False  # cmd_vel samples went out on the previous tick: one stop sample is owed on exit
 
     def _request_stop(signum, frame):  # noqa: ARG001
         nonlocal stop
@@ -484,10 +499,14 @@ def main(argv: list[str] | None = None) -> int:
             if not args.no_walk_dds:
                 walk_dds = CmdVelDdsPublisher(channel, args.cmd_vel_dds_topic)
                 logger.warning(
-                    "cmd_vel on %s at %.0f Hz while Active (left stick vx/vy<=%.2f m/s; right stick yaw<=%.2f rad/s; "
-                    "deadzone %.2f; gamepad layout): walks the robot in its walk mode.",
+                    "cmd_vel on %s at %.0f Hz %s, then %d stop samples (left stick vx/vy<=%.2f m/s; right stick "
+                    "yaw<=%.2f rad/s; deadzone %.2f; gamepad layout): walks the robot in its walk mode.",
                     walk_dds.resolved_topic,
                     args.target_fps,
+                    "while Active, zeros included (--walk_stream_idle)"
+                    if walk_stream.stream_idle
+                    else "while a stick is deflected and the headset Active, silent when idle",
+                    walk_stream.stop_samples,
                     walk.max_linear,
                     walk.max_yaw_rate,
                     walk.deadzone,
@@ -612,17 +631,17 @@ def main(argv: list[str] | None = None) -> int:
                 logger.warning("controller event: %s%s", event, "" if control is not None else " (not sent: DDS off)")
 
             if walk_dds is not None:
-                # Stream while Active; when leaving Active (pause, skeleton lost) send one stop so the
-                # robot does not keep the last velocity. Nothing goes out while paused or disconnected.
+                # Stream only while a stick is deflected, then a stop burst (release, pause, skeleton lost):
+                # the robot has one walk buffer for every source, so idle zeros would override the phone app.
                 walk_command = walk.command(state, active) if connected else WALK_STOP
-                if active or walk_streaming:
+                walk_sample = walk_stream.step(walk_command, active)
+                if walk_sample is not None:
                     try:
-                        walk_dds.publish(walk_command, time.time())
+                        walk_dds.publish(walk_sample, time.time())
                     except Exception as exc:
                         if time.time() - last_dds_error_log > 2.0:
                             logger.warning("cmd_vel DDS publish failed: %s", exc)
                             last_dds_error_log = time.time()
-                walk_streaming = active
 
             if not connected:
                 builder.reset()
@@ -868,11 +887,13 @@ def main(argv: list[str] | None = None) -> int:
         if hand_dds is not None:
             hand_dds.close()
         if walk_dds is not None:
-            if walk_streaming:
+            # Rest of the stop burst, back to back (all of it when a stick was still deflected).
+            for _ in range(walk_stream.stops_owed):
                 try:
                     walk_dds.publish(WALK_STOP, time.time())
                 except Exception as exc:
                     logger.warning("cmd_vel stop publish failed: %s", exc)
+                    break
             walk_dds.close()
         if retarget_dds is not None:
             try:

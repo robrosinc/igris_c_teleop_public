@@ -11,8 +11,10 @@ from igris_c_teleop.uplink.walk import (
     DEFAULT_DEADZONE,
     DEFAULT_MAX_LINEAR,
     DEFAULT_MAX_YAW_RATE,
+    DEFAULT_STOP_SAMPLES,
     WALK_STOP,
     ThumbstickWalk,
+    WalkStream,
     WalkVelocity,
     radial_deadzone,
     scalar_deadzone,
@@ -70,3 +72,37 @@ def test_parameter_validation():
         ThumbstickWalk(deadzone=1.0)
     with pytest.raises(ValueError):
         ThumbstickWalk(deadzone=-0.1)
+    with pytest.raises(ValueError):
+        WalkStream(stop_samples=0)
+
+
+def test_stream_is_silent_while_idle_and_bursts_stop_after_release():
+    """The robot has one walk buffer for all sources: idle sticks must not override the phone app or the gamepad."""
+
+    stream = WalkStream()
+    forward = WalkVelocity(vx=0.5)
+    assert DEFAULT_STOP_SAMPLES == 5 and stream.stops_owed == 0
+    assert [stream.step(WALK_STOP, True) for _ in range(3)] == [None] * 3         # Active, idle: nothing
+    assert [stream.step(forward, True) for _ in range(3)] == [forward] * 3         # deflected: every tick
+    assert stream.stops_owed == DEFAULT_STOP_SAMPLES
+    released = [stream.step(WALK_STOP, True) for _ in range(DEFAULT_STOP_SAMPLES + 3)]
+    assert released == [WALK_STOP] * DEFAULT_STOP_SAMPLES + [None] * 3
+    assert stream.stops_owed == 0
+
+
+def test_stream_stops_when_not_active_and_rearms_on_a_new_push():
+    stream = WalkStream(stop_samples=2)
+    turn = WalkVelocity(yaw_rate=0.8)
+    assert stream.step(turn, True) == turn
+    # Not Active gates even a non-zero command (ThumbstickWalk already returns WALK_STOP there).
+    assert [stream.step(turn, False) for _ in range(3)] == [WALK_STOP, WALK_STOP, None]
+    assert stream.step(turn, True) == turn
+    assert stream.step(WALK_STOP, True) == WALK_STOP                              # stick passes the center
+    assert stream.step(turn, True) == turn and stream.stops_owed == 2             # burst re-armed
+
+
+def test_stream_idle_restores_zeros_while_active():
+    stream = WalkStream(stream_idle=True)
+    assert [stream.step(WALK_STOP, True) for _ in range(2)] == [WALK_STOP] * 2    # zeros while Active, as before
+    left_active = [stream.step(WALK_STOP, False) for _ in range(DEFAULT_STOP_SAMPLES + 1)]
+    assert left_active == [WALK_STOP] * DEFAULT_STOP_SAMPLES + [None]

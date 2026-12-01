@@ -119,8 +119,11 @@ Controller input is read only while the headset is Active. Right A belongs to th
 | Left thumbstick | walk forward / backward, step left / right |
 | Right thumbstick left / right | turn left / right |
 
-The thumbsticks publish a walk velocity (`cmd_vel`, up to 0.5 m/s and 0.8 rad/s). The robot uses
-it in walk mode and ignores it in low-level joint control. `--no_walk_dds` disables it.
+The thumbsticks publish a walk velocity (`cmd_vel`, up to 0.5 m/s and 0.8 rad/s) only while a
+stick is pushed; on release five zero commands follow, then nothing. The phone app or the robot
+gamepad can therefore walk the robot while the sticks are idle, but do not drive from two of them
+at once. The robot uses it in walk mode and ignores it in low-level joint control. `--no_walk_dds`
+disables it.
 
 ## Reference shaping
 
@@ -157,13 +160,15 @@ Before the first use on hardware, and after bumping a submodule or the SDK wheel
 5. Bare hands: cover one hand. That arm stays still while the rest follows; it ramps back
    smoothly after uncovering.
 6. Walk velocity, torque off first: push each thumbstick axis and read `cmd_vel` on the bridge:
-   left forward gives +vx, left left gives +vy, right left gives +yaw rate, release gives 0.
+   left forward gives +vx, left left gives +vy, right left gives +yaw rate, release gives five
+   zeros and then no samples (with `--measure_fps` the `written` count stops). With the headset
+   Active and the sticks idle, the phone app walks the robot as without the headset.
    Only then, in walk mode with torque on and a clear floor.
 7. Viewer: with `--measure_fps` the log still reports `loop` about 100 Hz with the window open.
 
 Rollback to the unshaped reference: `--no_converge --arm_hold off`. Single switches:
 `--converge_joints all` (whole-body ramp), `--no_resume_anchor`, `--no_source_timing`,
-`--no_viewer`.
+`--no_viewer`, `--walk_stream_idle` (zero `cmd_vel` while Active and idle).
 
 ## Submodules
 

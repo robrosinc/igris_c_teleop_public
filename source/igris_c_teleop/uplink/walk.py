@@ -8,6 +8,9 @@ stick (the planar command keeps its direction and starts at 0 just outside the d
 the right stick X. Nothing is commanded while the headset is not Active. The robot clamps each
 axis to +-1 (robotHandler.cpp) and the walk policy applies its own deadband and filter on top.
 
+``WalkStream`` decides which ticks publish: only while a stick is outside its deadzone, then a short
+stop burst. The robot merges every walk source into one buffer, so an idle headset stays silent.
+
 Axis convention assumed from the VRS1 contract (``ControllerInput.thumbstick`` = (x, y), each in
 [-1, 1]) and the OpenXR thumbstick frame (+x right, +y forward): left ``y`` -> ``vx``, left ``x``
 -> ``vy`` with +x (right) giving a negative (rightward) ``vy``, right ``x`` -> ``yaw_rate`` with +x
@@ -26,6 +29,7 @@ from vr_link.types import VRInputState
 DEFAULT_MAX_LINEAR = 0.5    # m/s at full left-stick deflection (gamepad kMaxLinear)
 DEFAULT_MAX_YAW_RATE = 0.8  # rad/s at full right-stick deflection (gamepad kMaxAngular)
 DEFAULT_DEADZONE = 0.1      # normalized deadzone per stick (gamepad kDeadzone)
+DEFAULT_STOP_SAMPLES = 5    # zero samples after the last non-zero one (gamepad disconnect_zero_pub_count)
 
 
 @dataclass(frozen=True)
@@ -103,12 +107,50 @@ class ThumbstickWalk:
         )
 
 
+class WalkStream:
+    """Per-tick ``cmd_vel`` gate: stream while a stick is deflected, then ``stop_samples`` zeros, then silence.
+
+    The robot bridge forwards DDS ``cmd_vel``, ROS 2 ``cmd_vel`` and the gamepad's SHM lane into one
+    latest-value ``walk_buffer`` (igris_c_bridge ``data_store.cpp``: one producer expected). A zero stream
+    from an idle headset therefore overwrites the phone app's or the gamepad's command. Non-zero commands
+    go out every tick; after the last one (stick released, headset not Active, skeleton lost) the stop burst
+    follows, as the gamepad node does on a disconnect. The controller's 500 ms watchdog zeroes a silent lane.
+    ``stream_idle`` restores streaming for the whole Active time (zeros included); the stop burst stays.
+    """
+
+    def __init__(self, *, stop_samples: int = DEFAULT_STOP_SAMPLES, stream_idle: bool = False) -> None:
+        if stop_samples < 1:
+            raise ValueError("walk stop samples must be at least 1")
+        self.stop_samples = int(stop_samples)
+        self.stream_idle = bool(stream_idle)
+        self._stops_owed = 0
+
+    @property
+    def stops_owed(self) -> int:
+        """Zero samples still due; the producer sends them back to back on exit."""
+
+        return self._stops_owed
+
+    def step(self, command: WalkVelocity, active: bool) -> WalkVelocity | None:
+        """Sample to publish this tick, or ``None`` to leave the walk lane to other sources."""
+
+        if active and (self.stream_idle or not command.is_zero):
+            self._stops_owed = self.stop_samples
+            return command
+        if self._stops_owed > 0:
+            self._stops_owed -= 1
+            return WALK_STOP
+        return None
+
+
 __all__ = [
     "DEFAULT_DEADZONE",
     "DEFAULT_MAX_LINEAR",
     "DEFAULT_MAX_YAW_RATE",
+    "DEFAULT_STOP_SAMPLES",
     "WALK_STOP",
     "ThumbstickWalk",
+    "WalkStream",
     "WalkVelocity",
     "radial_deadzone",
     "scalar_deadzone",
