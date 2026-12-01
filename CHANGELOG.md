@@ -2,7 +2,60 @@
 
 Release history of the IGRIS-C VR teleoperation set: `igris_c_teleop` (this repository), the `vr_system` headset app (APK attached to each [GitHub Release](https://github.com/robrosinc/igris_c_teleop_public/releases)) and the `vr_link` protocol both sides share. Setup and operation are described in the [README](README.md); this file records only what changed between versions.
 
-Versions are git tags. `igris_c_teleop` and `vr_system` carry the same tag for one release, and the APK and the producer must be used at the same version. The package version in `pyproject.toml` is not tied to the tags.
+Versions are git tags of this repository. Up to v2.2.0, `igris_c_teleop` and `vr_system` carried the same version. From v2.3.0 they are versioned separately: each release attaches the `vr_system` APK it was tested with, and its **Compatible set** names that APK. Use the producer and the APK of the same release, whatever the APK's version number. A release that ships a new APK lists the APK's changes under `vr_system` with the APK version. The package version in `pyproject.toml` is not tied to the tags.
+
+## [2.3.0] - 2026-12-01
+
+Thumbstick walking no longer overrides the phone app or the robot gamepad, `--target isaac` takes the motion reference over CycloneDDS, and the GMR height scale is back to the v2.1.3 formula. The headset app is unchanged: this release ships `vr_system_v2.2.0.apk`.
+
+### Compatible set
+
+| Component | Version |
+| --- | --- |
+| `igris_c_teleop` | tag `v2.3.0` |
+| `vr_system` APK | `vr_system_v2.2.0.apk` (tag `v2.2.0`, `8ec4cb6`), unchanged |
+| `vr_link` (submodule) | `341fce0`, unchanged |
+| `gmr` (submodule) | `f3f78b1` |
+| `igris_c_sdk` wheel | `v2.1.1`, unchanged |
+
+### igris_c_teleop
+
+#### Added
+
+- **Reference transport by `--target`.** The producer takes `--target` as well (default `robot`; `teleop` forwards its own). `robot`, `usb`, `mujoco` and `shm` publish the motion reference on ROS 2 `/gmr/teleop/retarget_frame` as before. `isaac` publishes it on CycloneDDS `<ns>/teleop/retarget_frame` instead, for the `hit-igris-c-integration` simulator (`sim_robot`), and opens no ROS 2 publisher. The topic name is set with `--retarget_dds_topic`.
+- `--dds_interface` (`teleop` and `producer`) pins CycloneDDS to one network interface for both processes.
+- With `--target isaac`, `teleop` runs CycloneDDS on `lo` unless `$CYCLONEDDS_URI` or `--dds_interface` is set, turns the viewer off (`--viewer auto`, the default; `on` or `off` override it) and encodes the headset video with `h264_nvenc`.
+- `--walk_stream_idle` restores the v2.2.0 walk velocity stream (see Fixed).
+
+#### Changed
+
+- The `gmr` and `vr_link` submodules are fetched from GitHub (`https://github.com/robrosinc/GMR.git`, `https://github.com/robrosinc/vr_link.git`) instead of relative Bitbucket paths.
+- README: start the PC side first, then the headset. Neither program has a start-up deadline; the earlier statement that the inference node exits without frames within 5 s was wrong.
+
+#### Fixed
+
+- **Thumbstick walking no longer overrides the phone app or the robot gamepad.** The robot merges every walk velocity source (DDS and ROS 2 `cmd_vel`, the gamepad) into one command. v2.2.0 published a zero `cmd_vel` at 100 Hz for the whole Active time, so the robot did not walk properly from the phone app while teleop was running. The producer now publishes `cmd_vel` only while a thumbstick is outside its deadzone; after the last such command (release, pause, skeleton loss, exit) it sends five zero commands, then nothing.
+
+### gmr
+
+- The human height scale is `actual_human_height / human_height_assumption` again, the v2.1.3 formula; v2.2.0 used the inverse (`f3f78b1`). With the defaults (`--actual_human_height` 1.65, `human_height_assumption` 1.8 in `xrobot_to_igris_c.json`) the scale is 0.92 instead of 1.09, so the retargeted pose for the same operator input differs from v2.2.0. Nothing else changed in gmr.
+
+### Interface changes
+
+- **DDS `<ns>/teleop/retarget_frame`** (`Joy_`): new topic, published with `--target isaac` only. A frame sample has frame id `igris_c.retarget_frame.v1:<body names>`, `buttons = [active, seq, body_count, flags]` and `axes = [fps, dof_pos (31), dof_vel (31), root_rot_wxyz (4), keybody_rot_local_wxyz (4 per body), optional vectors marked in flags]`. Active edges (startup, pause/resume, shutdown) use frame id `igris_c.retarget_active.v1` with `buttons = [active, seq]`.
+- **DDS `<ns>/cmd_vel`**: same topic, type and QoS. Samples arrive only while a thumbstick is pushed, followed by five zero commands.
+- **ROS 2 `/gmr/teleop/retarget_frame`**: unchanged for every target but `isaac`, which no longer publishes it.
+- VRS1, VRL2, `teleop/motion_feedback` and the other topics are unchanged.
+
+### Upgrade notes
+
+- Keep `vr_system_v2.2.0.apk` on the headset: v2.3.0 ships the same APK.
+- In an existing clone, run `git submodule sync --recursive` after pulling, then `./scripts/setup.sh`.
+- `--target isaac` no longer publishes the ROS 2 reference: an inference node on ROS 2 receives nothing in that mode. It needs DDS, so `--no_dds` is refused with it.
+- Walk from one source at a time: the thumbsticks, the phone app or the robot gamepad. Keep the robot gamepad disconnected while walking with the thumbsticks.
+- Set `--actual_human_height` to the operator's height and check the retargeted pose in simulation before the robot: the arm reach and step length change with the height scale.
+
+The DDS output moves a real robot and switches its control mode. Run the [Verification checklist](https://github.com/robrosinc/igris_c_teleop_public/blob/v2.3.0/README.md#verification-checklist) with torque off before connecting hardware; the rollback switches of each change are listed there.
 
 ## [2.2.0] - 2026-11-27
 

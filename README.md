@@ -12,9 +12,10 @@ the robot directly over DDS (`igris_c_sdk`).
 > The DDS output of this producer moves a real robot and switches its control mode.
 > Validate on a simulator or with torque off before connecting to hardware.
 
-Each [release](https://github.com/robrosinc/igris_c_teleop_public/releases) pairs a tag of this
-repository with the matching `vr_system` headset app (APK attached to the release). Use both at
-the same version. [CHANGELOG.md](CHANGELOG.md) lists what changed in each version.
+Each [release](https://github.com/robrosinc/igris_c_teleop_public/releases) of this repository
+attaches the `vr_system` headset app (APK) it was tested with. From v2.3.0 the two are versioned
+separately: use the APK attached to the release you checked out, whatever its version number.
+[CHANGELOG.md](CHANGELOG.md) lists what changed in each version and the compatible set.
 
 ## Pipeline
 
