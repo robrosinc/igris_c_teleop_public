@@ -19,7 +19,7 @@ back into the model it is given, so the IK model is not shared with it.
 The MuJoCo passive viewer renders on its own thread of this process. On a host without ``DISPLAY`` /
 ``WAYLAND_DISPLAY`` the viewer is skipped. With a display that is set but not reachable MuJoCo ends the
 process at launch ("could not initialize GLFW"), which is why the producer opens the viewer before any
-DDS / ROS output exists. A crash of that thread later (GL driver, lost X connection) also ends the
+DDS output exists. A crash of that thread later (GL driver, lost X connection) also ends the
 producer; ``--no_viewer`` is the way out of both.
 """
 

@@ -4,7 +4,7 @@ readers and the control-mode service client.
 HandCmd, cmd_vel and the control-mode requests drive the real robot (ROBROS hardware-change
 approval and validation before running against it); RefState is display-only for the headset;
 LowState/RobotState are read-only inputs of the convergence ramp. The SDK is imported
-lazily (``channel.import_sdk``) so ``--no_dds`` sessions need no wheel.
+lazily through ``channel.import_sdk``.
 """
 
 from .channel import BODY_JOINT_COUNT, NO_DDS_HINT, TOPIC_NAMINGS, DdsChannel, cyclonedds_xml, import_sdk, sdk_type

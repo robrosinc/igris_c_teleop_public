@@ -1,19 +1,4 @@
-"""igris_c_sdk (CycloneDDS) channel: lazy SDK import, struct lookup, the process-wide
-``ChannelFactory`` wrapper and the topic-naming contract.
-
-The SDK binding is a Python 3.12 wheel (release wheel of ``igris_c_sdk_public``, a pypi
-URL dependency in ``pyproject.toml``); it is imported lazily so the producer can run ROS-only with ``--no_dds`` in an
-environment without it. Publishers, readers and the control-mode client live in the
-sibling modules of this package; the ordering constraints below bind all of them.
-
-Ordering constraints (from the binding):
-  * ``ChannelFactory.Instance().Init`` once per process, before any pub/sub.
-  * ``IgrisC_Client.Init`` holds the GIL while creating readers; call it right
-    after the channel init, before other subscribers exist, and never again.
-  * ``SendControlModeCommand`` blocks up to ``timeout_ms`` but releases the
-    GIL, so it runs on a worker thread and never stalls the 100 Hz loop.
-  * Release the channel only after the worker has finished.
-"""
+"""Initialize the pinned SDK DDS binding and resolve namespaced topics."""
 
 from __future__ import annotations
 
@@ -24,7 +9,7 @@ logger = logging.getLogger("igris_c_teleop.dds")
 BODY_JOINT_COUNT = 31  # MJCF hinge order == igris_c_sdk 31-motor order (robros_igris_c_v2)
 TOPIC_NAMINGS = ("native", "ros_compatible")
 NO_DDS_HINT = (
-    "Run with --no_dds for a ROS-only session, or install the igris_c_sdk Python 3.12 wheel "
+    "Install the igris_c_sdk Python 3.12 wheel "
     "(pixi install; it is the igris_c_sdk pypi URL dependency in pyproject.toml)."
 )
 
@@ -55,7 +40,7 @@ def import_sdk():
         raise SystemExit(
             f"'igris_c_sdk' resolved to {getattr(sdk, '__file__', '?')} which has no ChannelFactory: this is the rosidl "
             "message package from the igris_c ROS overlay shadowing the pybind wheel. Remove the igris_c install "
-            "overlay from PYTHONPATH (run through `pixi run`; scripts/activate_ros.sh rewrites it) or run with --no_dds."
+            "overlay from PYTHONPATH (run through `pixi run`; scripts/activate.sh rewrites it)."
         )
     return sdk
 

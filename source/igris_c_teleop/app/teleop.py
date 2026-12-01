@@ -8,9 +8,7 @@ Starts two child processes of this pixi env with one DDS namespace/domain for bo
      calibration), usb -> ``stream_usb.yaml`` (stereo camera on this PC), mujoco ->
      ``stream_dds_mujoco.yaml``, isaac -> ``stream_dds_isaac.yaml``, shm ->
      ``stream_shm.yaml`` (simulator shared-memory segment).
-  2. the producer (``igris_c_teleop.app.producer``): VRS1 uplink (port 9102) -> GMR -> motion
-     reference + HandCmd / control-mode DDS. ``--target`` is forwarded to it and selects the
-     reference transport (app/targets.py): CycloneDDS for isaac, ROS 2 for every other target.
+  2. the producer retargets the VRS1 uplink on port 9102 and publishes over SDK DDS.
      Every argument this launcher does not know is passed to it unchanged (``--measure_fps``,
      ``--finger_source``, ...).
 
@@ -104,7 +102,7 @@ def parse_args(argv: Sequence[str] | None = None) -> tuple[argparse.Namespace, l
         choices=TARGETS,
         default=DEFAULT_TARGET,
         help="What the session drives: picks the frame source that feeds the headset and, forwarded to the "
-        "producer, the motion-reference transport (CycloneDDS for isaac, ROS 2 for every other target).",
+        "producer, the default DDS reference format.",
     )
     stream.add_argument(
         "--stream_config",
@@ -189,7 +187,6 @@ def build_commands(
             stream_argv += ["--head-rgb", args.head_rgb]
         commands.append(ChildCommand("vr-link-stream", stream_argv, dict(child_env)))
 
-    # The producer derives the motion-reference transport from the same target (app/targets.py).
     producer_argv = [
         python, "-m", "igris_c_teleop",
         "--target", args.target,

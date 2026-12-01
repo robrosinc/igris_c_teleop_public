@@ -1,30 +1,6 @@
-# igris_c_teleop: VRS1 headset -> GMR -> ROS 2 motion reference + igris_c_sdk DDS producer.
-#
-# The environment is managed by pixi (https://pixi.sh). One Python 3.12 process needs
-# GMR (mujoco/mink), rclpy and the igris_c_sdk pybind wheel at the same time:
-#   * RoboStack (robostack-jazzy) provides ROS 2 Jazzy as conda packages, so rclpy lives
-#     inside .pixi/envs and nothing is taken from a host /opt/ros install. Channel order
-#     and version bounds mirror the `core` feature of ~/workspace/repos/igris_c
-#     (pyproject.toml), which is the env the robot NUC runs;
-#   * this repo (source/igris_c_teleop) and thirdparty/vr_link are installed editable
-#     from their own pyproject.toml, so no PYTHONPATH entry is needed for them;
-#   * thirdparty/gmr is used straight from the submodule via PYTHONPATH
-#     (scripts/activate_ros.sh): its setup.py pulls smplx/opencv/redis the producer does not need;
-#   * the igris_c_sdk pybind wheel is a pypi URL dependency: the release wheel published in
-#     github.com/robrosinc/igris_c_sdk_public (dist/, pinned by release tag; the release commit
-#     names the internal igris_c_sdk commit it was built from). pixi.lock records the URL and
-#     version only, no content hash: the tag is the pin, so a re-tagged release is not detected.
-#     No SDK source is checked out here (a thirdparty/igris_c_sdk submodule built the wheel
-#     until 2026-10-16); vr_link 2.1 vendors none and imports the wheel from this env;
-#   * this env also runs vr_link's VRL2 sender (`vr-link-stream`, started next to the
-#     producer by `pixi run teleop`), so it carries vr_link's `video` (PyAV) and
-#     `calibration` (OpenCV, pyyaml) feature dependencies, same bounds as vr_link's
-#     own pixi manifest.
-#
-#   pixi install
-#   pixi run test
-#   pixi run teleop -- --dds_namespace igris_c_<unit> --target robot       # producer + headset video downlink
-#   pixi run producer -- --dds_namespace igris_c_<unit>                    # producer only (dev/debug)
+# SDK DDS teleoperation. Pixi installs the existing SDK wheel and the local
+# vr_link package. The activation hook adds the pinned GMR checkout to the
+# import path without importing dependencies from a system overlay.
 
 [project]
 name = "igris_c_teleop"
@@ -33,7 +9,7 @@ description = "VRS1 headset teleoperation producer for the IGRIS-C whole-body po
 requires-python = "==3.12.*"
 readme = "README.md"
 # Runtime deps are supplied by pixi (conda + pypi sections below), not by this list:
-# rclpy/torch/etc. must not be re-resolved from PyPI when the package is installed editable.
+# Those dependencies stay locked when the package is installed editable.
 dependencies = []
 
 [project.scripts]
@@ -48,9 +24,7 @@ build-backend = "setuptools.build_meta"
 where = ["source"]
 
 [tool.pixi.workspace]
-# RoboStack first (list order = priority) so shared packages (python, libstdcxx, ...)
-# resolve from the RoboStack-aligned set, as in igris_c's `core` feature.
-channels = ["https://prefix.dev/robostack-jazzy", "conda-forge"]
+channels = ["conda-forge"]
 platforms = ["linux-64"]
 
 [tool.pixi.dependencies]
@@ -61,12 +35,6 @@ scipy = ">=1.13"
 # general_motion_retargeting imports torch at package import.
 pytorch-cpu = ">=2.4"
 pytest = ">=8"
-# --- ROS 2 Jazzy (RoboStack). Bounds copied from igris_c pyproject.toml [tool.pixi.feature.core.dependencies]
-# so both envs resolve inside the same Jazzy release line. rmw_fastrtps_cpp is the Jazzy default and
-# what igris_c ships; the inference node it talks to runs the same RMW.
-ros-jazzy-rclpy = ">=7.1.9,<8"
-ros-jazzy-std-msgs = ">=5.3.6,<6"
-ros-jazzy-rmw-fastrtps-cpp = ">=8.4.3,<9"
 # --- vr-link-stream (vr_link `video` + `calibration` features, bounds copied from
 # thirdparty/vr_link/pyproject.toml). conda-forge ffmpeg behind PyAV carries libx264,
 # h264_nvenc, h264_vaapi, h264_qsv; OpenCV decodes the camera JPEG topic.
@@ -101,22 +69,20 @@ imageio = ">=2.34"
 flatbuffers = ">=24,<26"
 
 [tool.pixi.activation]
-scripts = ["scripts/activate_ros.sh"]
+scripts = ["scripts/activate.sh"]
 
 [tool.pixi.tasks]
 # teleop = the full session (producer + vr-link-stream, two child processes); producer = the producer alone.
 teleop = { cmd = "igris-c-teleop", description = "Teleop session: producer + vr-link-stream headset video downlink (append -- --dds_namespace <ns> [--target robot|usb|mujoco|isaac|shm] [producer args])" }
 producer = { cmd = "igris-c-gmr", description = "Run the producer alone, no video downlink (append -- --dds_namespace <ns> ...)" }
-replay = { cmd = "igris-c-gmr --no_dds --replay_vrs1", description = "Headset-free ROS-only replay (append -- <file>.vrs1)" }
-# launch_testing's pytest plugin (if present in the env) autoloads and breaks collection.
-test = { cmd = "pytest tests -m 'not ros' -q", env = { PYTEST_DISABLE_PLUGIN_AUTOLOAD = "1" } }
-test-ros = { cmd = "pytest tests -m ros -q", env = { PYTEST_DISABLE_PLUGIN_AUTOLOAD = "1", ROS_LOCALHOST_ONLY = "1" } }
-check-env = { cmd = "python -c \"import rclpy, igris_c_sdk, mujoco, mink, vr_link, general_motion_retargeting, igris_c_teleop; print('igris_c_sdk:', igris_c_sdk.__file__); print('rclpy:', rclpy.__file__); print('ChannelFactory' in dir(igris_c_sdk) or 'SHADOWED by rosidl package')\"" }
+replay = { cmd = "igris-c-gmr --reference_only --dds_interface lo --dds_namespace igris_c_replay --replay_vrs1", description = "Loopback reference-only replay (append -- <file>.vrs1)" }
+joint-viewer = { cmd = "python -m igris_c_teleop.app.motion_viewer", description = "Read-only DDS motion viewer" }
+test = { cmd = "pytest tests -q", env = { PYTEST_DISABLE_PLUGIN_AUTOLOAD = "1" } }
+check-env = { cmd = "python -c \"import igris_c_sdk, mujoco, mink, vr_link, general_motion_retargeting, igris_c_teleop; assert hasattr(igris_c_sdk, 'JoyPublisher'); print(igris_c_sdk.__file__)\"" }
 
 [tool.pytest.ini_options]
 pythonpath = ["source", "tests"]
 testpaths = ["tests"]
-markers = ["ros: needs a working rclpy (real ROS 2 round trip)"]
 
 [tool.ruff]
 line-length = 120

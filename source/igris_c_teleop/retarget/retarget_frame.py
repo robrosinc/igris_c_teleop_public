@@ -1,27 +1,7 @@
-"""Motion-reference frame builder for the ``/gmr/teleop/retarget_frame`` ROS 2 topic.
-
-Ported from hit-bench ``scripts/teleoperation/_gmr_redis_frame.py`` (itself a
-port of GMR's PICO producer payload logic). The Redis side channels (TWIST2
-``action_body`` mimic observation, ``extra`` keys) are gone: the frame carries
-the whole-body reference only.
-
-Consumer contract (igris_c_inference_public ``RosMotionSource``, a string
-scanner over a ``std_msgs/String`` payload): every array carries a leading
-frame axis of length 1. Required keys are ``dof_pos`` and ``dof_vel`` (MJCF
-declaration order, 31 for igris_c_v2), ``root_rot`` (wxyz),
-``link_body_list`` and ``keybody_rot_local`` (root frame,
-``len(link_body_list) * 4`` numbers); optional keys are ``keybody_pos_local``,
-``root_pos``, ``root_vel`` and ``root_angvel``. Unknown keys are ignored, so
-the payload is whitelisted to ``CONTRACT_KEYS`` and serialised as compact JSON
-with ``allow_nan=False`` (a NaN would otherwise be skipped by the scanner and
-silently shorten ``dof_pos``).
-
-Only numpy, mujoco and ``general_motion_retargeting`` are required.
-"""
+"""Build a whole-body reference for SDK DDS publication."""
 
 from __future__ import annotations
 
-import json
 import time
 from typing import Any
 
@@ -45,7 +25,7 @@ GMT_REQUIRED_BODY_NAMES: tuple[str, ...] = (
     "Link_Hip_Pitch_Right",
 )
 
-# Keys published on the ROS topic, in payload order. Everything else that
+# Fields consumed by the DDS encoder. Everything else that
 # gmr's ``build_motion_data`` returns (world-frame keybodies, ``keybody_pos``,
 # ``local_body_*``) is dropped.
 CONTRACT_KEYS: tuple[str, ...] = (
@@ -79,19 +59,6 @@ def jsonable(value: Any) -> Any:
     if isinstance(value, (list, tuple)):
         return [jsonable(item) for item in value]
     return value
-
-
-def to_ros_payload(frame: dict[str, Any]) -> str:
-    """Serialise a built frame for ``std_msgs/String``.
-
-    Raises ``ValueError`` on non-finite numbers instead of emitting ``NaN``
-    tokens the C++ scanner would skip.
-    """
-
-    missing = [key for key in REQUIRED_CONSUMER_KEYS if key not in frame]
-    if missing:
-        raise ValueError(f"frame lacks consumer-required keys: {missing}.")
-    return json.dumps(frame, separators=(",", ":"), allow_nan=False)
 
 
 class RetargetFramePayloadBuilder:
@@ -321,5 +288,4 @@ __all__ = [
     "REQUIRED_CONSUMER_KEYS",
     "RetargetFramePayloadBuilder",
     "jsonable",
-    "to_ros_payload",
 ]

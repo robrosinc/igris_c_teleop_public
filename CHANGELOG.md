@@ -57,6 +57,12 @@ Thumbstick walking no longer overrides the phone app or the robot gamepad, `--ta
 
 The DDS output moves a real robot and switches its control mode. Run the [Verification checklist](https://github.com/robrosinc/igris_c_teleop_public/blob/v2.3.0/README.md#verification-checklist) with torque off before connecting hardware; the rollback switches of each change are listed there.
 
+## Unreleased
+
+- Motion references for inference use SDK DDS on `<ns>/teleop/retarget_frame`. Set `--dds_namespace` and `--dds_domain_id` to match inference and remove the old `--ros_*` launch arguments.
+- `--target isaac` defaults to the v1 message format on the same topic.
+- `pixi run replay` publishes reference frames on loopback. `pixi run joint-viewer` displays SDK DDS references in the browser.
+
 ## [2.2.0] - 2026-11-27
 
 Thumbstick walking, a resume handshake between the headset and the producer, and reference frames timed by the headset clock.
