@@ -110,54 +110,6 @@ def encode_retarget_active(active: bool, *, seq: int = 0, version: int = 2) -> t
     return tag, [], [1 if active else 0, int(seq)]
 
 
-def decode_retarget_frame(frame_id: str, axes: list[float], buttons: list[int]) -> dict[str, Any]:
-    """Decode a frame for display or inspection. Active-edge samples carry no pose."""
-    tag, _, data = frame_id.partition(":")
-    if tag == RETARGET_FRAME_TAG:
-        metadata = {"link_body_list": data.split(",")}
-    elif tag == RETARGET_V2_TAG and len(frame_id) <= 16384:
-        metadata = json.loads(data)
-        if not isinstance(metadata, dict):
-            raise ValueError("Invalid reference metadata.")
-    else:
-        raise ValueError("Unknown reference frame tag.")
-
-    bodies = metadata.get("link_body_list")
-    if not isinstance(bodies, list) or not 0 < len(bodies) <= 256 or any(
-        not isinstance(name, str) or not name for name in bodies
-    ) or len(set(bodies)) != len(bodies):
-        raise ValueError("Invalid reference body list.")
-    count = len(bodies)
-    if len(buttons) != 4 or buttons[0] not in (0, 1) or buttons[2] != count or not 0 <= buttons[3] <= 15:
-        raise ValueError("Invalid reference flags or body count.")
-
-    flags = buttons[3]
-    fields = [
-        ("dof_pos", (BODY_JOINT_COUNT,)),
-        ("dof_vel", (BODY_JOINT_COUNT,)),
-        ("root_rot", (4,)),
-        ("keybody_rot_local", (count, 4)),
-    ]
-    for field, bit, shape in (
-        ("keybody_pos_local", FLAG_KEYBODY_POS_LOCAL, (count, 3)),
-        ("root_pos", FLAG_ROOT_POS, (3,)),
-        ("root_vel", FLAG_ROOT_VEL, (3,)),
-        ("root_angvel", FLAG_ROOT_ANGVEL, (3,)),
-    ):
-        if flags & bit:
-            fields.append((field, shape))
-    values = _flat_finite(axes, 1 + sum(int(np.prod(shape)) for _, shape in fields), "axes")
-    offset = 1
-    frame = {"fps": float(values[0]), "link_body_list": bodies, "active": bool(buttons[0])}
-    if "record_meta" in metadata:
-        frame["record_meta"] = metadata["record_meta"]
-    for field, shape in fields:
-        size = int(np.prod(shape))
-        frame[field] = values[offset:offset + size].reshape((1, *shape)).tolist()
-        offset += size
-    return frame
-
-
 class RetargetFrameDdsPublisher:
     """Publishes whole-body reference frames and active state."""
 
@@ -231,7 +183,6 @@ __all__ = [
     "RETARGET_ACTIVE_TAG",
     "RETARGET_FRAME_TAG",
     "RetargetFrameDdsPublisher",
-    "decode_retarget_frame",
     "encode_retarget_active",
     "encode_retarget_frame",
 ]

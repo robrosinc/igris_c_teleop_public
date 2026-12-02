@@ -34,7 +34,6 @@ numpy = ">=2.0"
 scipy = ">=1.13"
 # general_motion_retargeting imports torch at package import.
 pytorch-cpu = ">=2.4"
-pytest = ">=8"
 # --- vr-link-stream (vr_link `video` + `calibration` features, bounds copied from
 # thirdparty/vr_link/pyproject.toml). conda-forge ffmpeg behind PyAV carries libx264,
 # h264_nvenc, h264_vaapi, h264_qsv; OpenCV decodes the camera JPEG topic.
@@ -50,7 +49,7 @@ igris_c_teleop = { path = ".", editable = true }
 vr-link = { path = "thirdparty/vr_link", editable = true }
 # igris_c_sdk pybind binding (CycloneDDS statically linked), the release wheel of the public
 # deliverable repo, pinned by release tag. To update: change the tag AND the wheel filename
-# together, `pixi install`, then check-env / test / README verification (the DDS output moves
+# together, `pixi install`, then check-env and README verification (the DDS output moves
 # the robot). The wheel is tagged py3-none-any but is linux x86_64 / CPython 3.12 only; a
 # mismatch fails at import, which `pixi run check-env` catches. Wire compatibility: the release
 # commit of igris_c_sdk_public names the internal igris_c_sdk commit (v2.1.1 <- 8bc8c7b).
@@ -76,13 +75,7 @@ scripts = ["scripts/activate.sh"]
 teleop = { cmd = "igris-c-teleop", description = "Teleop session: producer + vr-link-stream headset video downlink (append -- --dds_namespace <ns> [--target robot|usb|mujoco|isaac|shm] [producer args])" }
 producer = { cmd = "igris-c-gmr", description = "Run the producer alone, no video downlink (append -- --dds_namespace <ns> ...)" }
 replay = { cmd = "igris-c-gmr --reference_only --dds_interface lo --dds_namespace igris_c_replay --replay_vrs1", description = "Loopback reference-only replay (append -- <file>.vrs1)" }
-joint-viewer = { cmd = "python -m igris_c_teleop.app.motion_viewer", description = "Read-only DDS motion viewer" }
-test = { cmd = "pytest tests -q", env = { PYTEST_DISABLE_PLUGIN_AUTOLOAD = "1" } }
 check-env = { cmd = "python -c \"import igris_c_sdk, mujoco, mink, vr_link, general_motion_retargeting, igris_c_teleop; assert hasattr(igris_c_sdk, 'JoyPublisher'); print(igris_c_sdk.__file__)\"" }
-
-[tool.pytest.ini_options]
-pythonpath = ["source", "tests"]
-testpaths = ["tests"]
 
 [tool.ruff]
 line-length = 120

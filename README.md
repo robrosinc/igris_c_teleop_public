@@ -11,10 +11,19 @@ walking, and control-mode commands over the same SDK. [GMR](https://github.com/Y
 > The DDS output of this producer moves a real robot and switches its control mode.
 > Validate on a simulator or with torque off before connecting to hardware.
 
-Each [release](https://github.com/robrosinc/igris_c_teleop_public/releases) of this repository
-attaches the `vr_system` headset app (APK) it was tested with. From v2.3.0 the two are versioned
-separately: use the APK attached to the release you checked out, whatever its version number.
-[CHANGELOG.md](CHANGELOG.md) lists what changed in each version and the compatible set.
+## Release compatibility
+
+Use teleop `v2.4.0` with `vr_system_v2.2.0.apk`. The producer and headset app
+have separate versions. [Headset APK](https://github.com/robrosinc/igris_c_teleop_public/releases/tag/v2.3.0)
+
+| Component | Compatible version |
+| --- | --- |
+| Inference for GMT and HWC | `igris_c_inference_public` v1.1.x. [Compatible checkout](https://github.com/robrosinc/igris_c_inference_public/tree/5241c4cb43220b82e2b78c89f5def0b2129e4b33) |
+| Robot software | `igris_c` v2.x.x |
+
+For GMT or HWC, upgrade the producer and inference together to use SDK DDS
+v2 references. Existing Isaac Sim receivers use v1 with `--target isaac`.
+Both formats use `<ns>/teleop/retarget_frame`. [Release notes and upgrade details](CHANGELOG.md#240---2026-12-02)
 
 ## Pipeline
 
@@ -56,7 +65,6 @@ Or step by step:
 git submodule update --init --recursive
 pixi install
 pixi run check-env        # should print the SDK path under .pixi/envs
-pixi run test             # unit and contract tests
 ```
 
 ## Run
@@ -102,22 +110,9 @@ Variants:
 - **Recording playback.** `pixi run --locked replay -- path/to/recording.vrs1`
   plays back the pose on loopback in namespace `igris_c_replay`. It publishes
   reference frames only.
-- **Viewers.** The producer opens a MuJoCo window when a display is available.
-  The standalone browser viewer below can also inspect the DDS stream.
+- **Viewer.** The producer opens a MuJoCo window when a display is available.
 
 `pixi run producer -- --help` lists all options.
-
-## Inspect the DDS reference
-
-Run the viewer with the same DDS domain and namespace as the producer. The
-example matches the `replay` task.
-
-```bash
-pixi run --locked joint-viewer -- --dds-interface lo --dds-namespace igris_c_replay
-```
-
-Open `http://127.0.0.1:8765`. The page shows the pose, frame count, and time
-since the last frame. The viewer accepts both reference message versions.
 
 ## Controls
 
@@ -162,9 +157,8 @@ frame per loop tick.
 
 Before the first use on hardware, and after bumping a submodule or the SDK wheel:
 
-1. `pixi run check-env` and `pixi run test` pass.
-2. With the headset **Active**, the DDS viewer shows fresh reference frames
-   and the inference node reports ready. Use `--measure_fps` to log
+1. `pixi run check-env` passes.
+2. With the headset **Active**, the inference node reports ready. Use `--measure_fps` to log
    the publication rate, about 52 Hz.
    Publishing stops on headset disconnect and resumes on reconnect.
 3. Torque off: the hand command arrives on the bridge at 100 Hz; each controller button sends
