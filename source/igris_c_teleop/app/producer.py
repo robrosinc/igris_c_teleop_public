@@ -101,6 +101,7 @@ from ..shaping.converge import (
     low_level_modes_from_sdk,
 )
 from ..uplink.controller import ConnectionSessions, ControllerEvents
+from ..uplink.sim_reset_arm import SimResetArm  # TEMPORARY (reset test)
 from ..uplink.source_timing import SourceTick, SourceTimeline
 from ..uplink.walk import (
     DEFAULT_DEADZONE,
@@ -111,7 +112,7 @@ from ..uplink.walk import (
     WalkStream,
 )
 from ..uplink.vrs1_source import DEFAULT_POSE_PORT, Vrs1FileSource, build_human_data, open_live_device, skeleton_complete
-from .targets import DEFAULT_TARGET, TARGETS
+from .targets import DEFAULT_TARGET, TARGETS, is_simulator
 from .viewer import DEFAULT_VIEWER_FPS, ReferenceViewer
 
 logger = logging.getLogger("igris_c_teleop")
@@ -286,6 +287,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     viewer.add_argument("--viewer_fps", type=float, default=DEFAULT_VIEWER_FPS, help="Viewer update rate (Hz); the loop rate is unchanged.")
 
+    # TEMPORARY (reset test): remove with uplink/sim_reset_arm.py.
+    parser.add_argument(
+        "--test_sim_reset_on_y", action="store_true",
+        help="TEMPORARY test wiring, simulator targets only: left Y pressed while Active arms a simulator reset, "
+        "which is sent 0.7 s after the next pause (right A) and dropped when no pause follows within 10 s. Left Y "
+        "also realigns the HMD pose in the headset app.",
+    )
     parser.add_argument("--measure_fps", action="store_true", help="Print solve rate, IK time and output counters every 2 s.")
     parser.add_argument("--log_level", type=str, default="INFO")
     args = parser.parse_args(argv)
@@ -326,6 +334,9 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit("DDS hand output needs a finger source other than 'none' (or pass --reference_only).")
     if not args.no_viewer and not args.viewer_fps > 0.0:
         raise SystemExit("--viewer_fps must be positive.")
+    # TEMPORARY (reset test)
+    if args.test_sim_reset_on_y and (args.reference_only or args.no_mode_events or not is_simulator(args.target)):
+        raise SystemExit("--test_sim_reset_on_y needs a simulator target (mujoco, isaac, shm) with DDS and controller events on.")
     velocity_lpf_hz = args.velocity_lpf_hz if args.velocity_lpf_hz > 0.0 else None
 
     from general_motion_retargeting import GeneralMotionRetargeting
@@ -418,6 +429,7 @@ def main(argv: list[str] | None = None) -> int:
     viewer: ReferenceViewer | None = None
     channel: DdsChannel | None = None
     control: ControlModeClient | None = None
+    reset_arm: SimResetArm | None = None  # TEMPORARY (reset test)
     hand_dds: HandCmdDdsPublisher | None = None
     walk_dds: CmdVelDdsPublisher | None = None
     retarget_dds: RetargetFrameDdsPublisher | None = None
@@ -462,7 +474,22 @@ def main(argv: list[str] | None = None) -> int:
 
         if not args.reference_only:
             if events.enabled:
-                control = ControlModeClient(channel, timeout_ms=args.control_mode_timeout_ms)
+                # The simulator reset request is enabled for simulator targets only: nothing else answers it.
+                control = ControlModeClient(
+                    channel, timeout_ms=args.control_mode_timeout_ms, sim_reset=is_simulator(args.target)
+                )
+            # TEMPORARY (reset test)
+            if args.test_sim_reset_on_y:
+                if control is None or not control.sim_reset_available:
+                    raise SystemExit("--test_sim_reset_on_y: this igris_c_sdk binding has no simulator reset.")
+                reset_arm = SimResetArm()
+                logger.warning(
+                    "TEST sim reset ON (--test_sim_reset_on_y): left Y while Active arms a reset on %s, sent %.1f s "
+                    "after the next pause, dropped after %.0f s without one.",
+                    control.sim_reset_topic,
+                    reset_arm.settle_s,
+                    reset_arm.expire_s,
+                )
             hand_dds = HandCmdDdsPublisher(channel, args.hand_dds_topic)
             logger.warning(
                 "DDS ENABLED (domain %d, namespace %r, naming %s): HandCmd on %s at %.0f Hz (motor ids %s)%s. "
@@ -577,6 +604,10 @@ def main(argv: list[str] | None = None) -> int:
                 if control is not None:
                     control.request(event)
                 logger.warning("controller event: %s%s", event, "" if control is not None else " (mode requests disabled)")
+
+            # TEMPORARY (reset test): left Y armed a simulator reset and the headset has been paused long enough.
+            if reset_arm is not None and reset_arm.update(connected, active, state, time.monotonic()):
+                control.request_sim_reset()
 
             if walk_dds is not None:
                 # Stream only while a stick is deflected, then a stop burst (release, pause, skeleton lost):
