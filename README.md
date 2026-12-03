@@ -68,6 +68,17 @@ pixi install
 pixi run check-env        # should print the SDK path under .pixi/envs
 ```
 
+## Code formatting
+
+From the repository root, run `pixi run fmt` to format the project's Python code in place.
+Pixi installs Ruff. Ruff uses the settings in `pyproject.toml` and skips the `thirdparty/`
+submodules when scanning the repository.
+
+```bash
+pixi run fmt -- --check                             # Check formatting without editing files
+pixi run fmt -- source/igris_c_teleop/app/viewer.py  # Format one file
+```
+
 ## Run
 
 Start the PC side first, then the headset. Neither program has a start-up deadline: this producer
