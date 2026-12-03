@@ -53,3 +53,6 @@ CLAUDE.md
 
 # VS Code
 .vscode/
+
+# Teleoperation recordings (igris-c-teleop --record, default --record_root)
+recordings/

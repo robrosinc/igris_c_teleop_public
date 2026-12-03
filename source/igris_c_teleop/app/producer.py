@@ -111,7 +111,7 @@ from ..uplink.walk import (
     WalkStream,
 )
 from ..uplink.vrs1_source import DEFAULT_POSE_PORT, Vrs1FileSource, build_human_data, open_live_device, skeleton_complete
-from .targets import DEFAULT_TARGET, TARGETS
+from .targets import DEFAULT_TARGET, TARGETS, is_simulator
 from .viewer import DEFAULT_VIEWER_FPS, ReferenceViewer
 
 logger = logging.getLogger("igris_c_teleop")
@@ -462,7 +462,10 @@ def main(argv: list[str] | None = None) -> int:
 
         if not args.reference_only:
             if events.enabled:
-                control = ControlModeClient(channel, timeout_ms=args.control_mode_timeout_ms)
+                # The simulator reset request is enabled for simulator targets only: nothing else answers it.
+                control = ControlModeClient(
+                    channel, timeout_ms=args.control_mode_timeout_ms, sim_reset=is_simulator(args.target)
+                )
             hand_dds = HandCmdDdsPublisher(channel, args.hand_dds_topic)
             logger.warning(
                 "DDS ENABLED (domain %d, namespace %r, naming %s): HandCmd on %s at %.0f Hz (motor ids %s)%s. "

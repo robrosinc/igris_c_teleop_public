@@ -42,10 +42,11 @@ igris_c_teleop
         └─ DDS    motion feedback         ──>  headset HUD (via vr-link-stream)
 
 vr-link-stream (vr_link)   robot camera + robot state  ──>  headset   (started by `pixi run teleop`)
+recorder (optional)        robot state, commands, camera frames (DDS, read only)  ──>  files   (`--record`)
 ```
 
 Source layout follows the pipeline (`source/igris_c_teleop/`): `uplink` (headset input),
-`retarget`, `shaping`, `dds` (outputs), `app` (entry points).
+`retarget`, `shaping`, `dds` (outputs), `recording` (the recorder), `app` (entry points).
 
 ## Setup
 
@@ -79,8 +80,9 @@ reference frames arrive.
    pixi run --locked teleop -- --dds_namespace igris_c_IG00 --dds_domain_id 0 --target robot
    ```
    `teleop` runs the producer and `vr-link-stream` (camera and robot state back to the headset)
-   as two supervised processes. `--target` names what the session drives: `robot`, `usb`,
-   `mujoco`, `isaac` or `shm`. Extra arguments are passed to the producer.
+   as two supervised processes; `--record` adds the recorder as a third (see [Recording](#recording)).
+   `--target` names what the session drives: `robot`, `usb`, `mujoco`, `isaac` or `shm`. Extra
+   arguments are passed to the producer.
 
    Match both settings to the inference profile and the robot bridge.
 
@@ -126,12 +128,52 @@ Controller input is read only while the headset is Active. Right A belongs to th
 | Left thumbstick click | control mode: motion preset HOME |
 | Left thumbstick | walk forward / backward, step left / right |
 | Right thumbstick left / right | turn left / right |
+| Left X | start / stop a recording (the headset's record toggle; needs `--record`) |
 
 The thumbsticks publish a walk velocity (`cmd_vel`, up to 0.5 m/s and 0.8 rad/s) only while a
 stick is pushed; on release five zero commands follow, then nothing. The phone app or the robot
 gamepad can therefore walk the robot while the sticks are idle, but do not drive from two of them
 at once. The robot uses it in walk mode and ignores it in low-level joint control. `--no_walk_dds`
 disables it.
+
+## Recording
+
+`--record` starts the recorder next to the producer. It only reads the robot's DDS topics and
+stores them while the operator records; the one topic it writes is the recording state for the
+headset HUD. It works the same against a simulator and the robot.
+
+```bash
+pixi run teleop -- --dds_namespace igris_c_<unit> --target isaac --record
+```
+
+The headset's record toggle (Left X, while Active) starts a recording and the next one ends it.
+Each recording is one folder, `recordings/<session start>/<NNNN>/` in the working directory
+(`--record_root`):
+
+| File | Content |
+|---|---|
+| `state.jsonl` | 50 rows per second: `lowstate` (joint position, velocity, torque, IMU), `handstate`, `robotstate`, the low-level command on the wire (`lowcmd`), the last `cmd_vel`, and under `teleop` the hand command (`handcmd`). Every value carries the sender's stamp and the local receive time. |
+| `<stream>/<capture stamp ns>.jpg` | every camera frame received during the recording, exactly as the robot sent it (not decoded or encoded again). `eyes_stereo` is one 1280x480 image with the left eye in the left half. |
+| `images.jsonl` | one line per stored frame: the file, its capture stamp, the cameras it holds and the `record_index` of the row it arrived with. Rows and frames are matched by `record_index` or by the stamps. |
+| `camera_info.jsonl` | camera calibrations, when the robot publishes them. |
+| `segment.json` | selected cameras, image size per stream, start and end time, end reason and counts. `closed: false` marks a recording whose recorder was killed. |
+
+- **Cameras.** `--record_cameras eyes_stereo,left_hand,right_hand` is the default; `d435_color`
+  can be added and `none` stores the state only. Only the selected streams are subscribed, for the
+  whole session, so each of them adds camera traffic from the robot to this PC.
+- **Image rate.** Every received frame is stored. `--record_image_max_hz N` keeps a frame only when
+  its capture time is at least 1/N s after the last kept one.
+- **End of a recording.** The toggle, the end of the session (the open recording is closed), a
+  write error or less than 1 GiB of free disk space. A recording does not start with less than
+  5 GiB free. The HUD shows what the recorder reports, so it turns off when a recording ends for
+  any of these reasons.
+- **Recorder failure.** If the recorder exits after its start-up, teleoperation continues without
+  recording and the HUD shows no recording. If it cannot start (record folder, a second recorder on
+  the same namespace), the session stops at once.
+- A simulator reset is not visible to the recorder: end the recording before resetting.
+
+The recorder can also run alone: `pixi run python -m igris_c_teleop.app.recorder --dds_namespace
+igris_c_<unit>` (`--help` lists its options).
 
 ## Reference shaping
 

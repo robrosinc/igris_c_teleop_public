@@ -9,7 +9,7 @@ lazily through ``channel.import_sdk``.
 
 from .channel import BODY_JOINT_COUNT, NO_DDS_HINT, TOPIC_NAMINGS, DdsChannel, cyclonedds_xml, import_sdk, sdk_type
 from .cmd_vel import CMD_VEL_FRAME_ID, DEFAULT_CMD_VEL_TOPIC, CmdVelDdsPublisher
-from .control_mode import CONTROL_MODE_REQUEST_TOPIC, ControlModeClient
+from .control_mode import CONTROL_MODE_REQUEST_TOPIC, SIM_RESET_REQUEST_TOPIC, ControlModeClient
 from .hand_cmd import DEFAULT_HAND_TOPIC, HandCmdDdsPublisher
 from .ref_state import DEFAULT_REF_TOPIC, REF_JOINT_COUNT, RefStateDdsPublisher
 from .retarget_frame import (
@@ -44,6 +44,7 @@ __all__ = [
     "RETARGET_ACTIVE_TAG",
     "RETARGET_FRAME_TAG",
     "REF_JOINT_COUNT",
+    "SIM_RESET_REQUEST_TOPIC",
     "TOPIC_NAMINGS",
     "CmdVelDdsPublisher",
     "ControlModeClient",
