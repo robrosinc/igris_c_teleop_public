@@ -144,7 +144,9 @@ class ArmHold:
             if requested:
                 if not hold.holding:
                     # Freeze what the robot is currently told (the release ramp output if one is running).
-                    hold.held = hold.ramp.output if hold.ramp is not None else np.array(qpos[hold.indices], dtype=np.float64)
+                    hold.held = (
+                        hold.ramp.output if hold.ramp is not None else np.array(qpos[hold.indices], dtype=np.float64)
+                    )
                     hold.ramp = None
                     hold.holding = True
                     hold.reason = reason
@@ -167,7 +169,12 @@ class ArmHold:
                 hold.held = None
                 hold.tracked_since = None
                 self.released += 1
-                logger.warning("%s arm released: ramping back to the live reference (%.1f s, %.2f rad/s cap)", side, self.release_duration_s, self.release_rate)
+                logger.warning(
+                    "%s arm released: ramping back to the live reference (%.1f s, %.2f rad/s cap)",
+                    side,
+                    self.release_duration_s,
+                    self.release_rate,
+                )
             if hold.ramp is not None:
                 hold.ramp.apply(qpos, now)
                 if hold.ramp.done:

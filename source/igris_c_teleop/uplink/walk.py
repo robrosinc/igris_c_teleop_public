@@ -26,18 +26,18 @@ import math
 
 from vr_link.types import VRInputState
 
-DEFAULT_MAX_LINEAR = 0.5    # m/s at full left-stick deflection (gamepad kMaxLinear)
+DEFAULT_MAX_LINEAR = 0.5  # m/s at full left-stick deflection (gamepad kMaxLinear)
 DEFAULT_MAX_YAW_RATE = 0.8  # rad/s at full right-stick deflection (gamepad kMaxAngular)
-DEFAULT_DEADZONE = 0.1      # normalized deadzone per stick (gamepad kDeadzone)
-DEFAULT_STOP_SAMPLES = 5    # zero samples after the last non-zero one (gamepad disconnect_zero_pub_count)
+DEFAULT_DEADZONE = 0.1  # normalized deadzone per stick (gamepad kDeadzone)
+DEFAULT_STOP_SAMPLES = 5  # zero samples after the last non-zero one (gamepad disconnect_zero_pub_count)
 
 
 @dataclass(frozen=True)
 class WalkVelocity:
     """Planar base velocity command in the robot's body frame (igris_c_sdk TwistStamped on ``cmd_vel``)."""
 
-    vx: float = 0.0        # m/s, forward positive
-    vy: float = 0.0        # m/s, left positive
+    vx: float = 0.0  # m/s, forward positive
+    vy: float = 0.0  # m/s, left positive
     yaw_rate: float = 0.0  # rad/s, counter-clockwise positive
 
     @property
@@ -93,7 +93,7 @@ class ThumbstickWalk:
         self.max_yaw_rate = float(max_yaw_rate)
         self.deadzone = float(deadzone)
         self.lateral_sign = 1.0 if invert_lateral else -1.0  # left stick +x (right) -> step right -> negative vy
-        self.yaw_sign = 1.0 if invert_yaw else -1.0           # right stick +x (right) -> clockwise -> negative yaw rate
+        self.yaw_sign = 1.0 if invert_yaw else -1.0  # right stick +x (right) -> clockwise -> negative yaw rate
 
     def command(self, state: VRInputState, active: bool) -> WalkVelocity:
         if not active:

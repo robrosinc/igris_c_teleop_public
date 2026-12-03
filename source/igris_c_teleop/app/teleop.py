@@ -65,7 +65,11 @@ _POLL_SEC = 0.2
 RECORDER_STARTUP_SEC = 10.0
 # Producer topic options the recorder reads too: an override is passed to both.
 RECORDER_SHARED_OPTIONS = (
-    "--hand_dds_topic", "--cmd_vel_dds_topic", "--controller_dds_topic", "--lowstate_dds_topic", "--robotstate_dds_topic",
+    "--hand_dds_topic",
+    "--cmd_vel_dds_topic",
+    "--controller_dds_topic",
+    "--lowstate_dds_topic",
+    "--robotstate_dds_topic",
 )
 # Producer options that switch off what the recorder depends on.
 RECORDER_BLOCKING_OPTIONS = ("--reference_only", "--no_controller_dds")
@@ -131,7 +135,9 @@ def parse_args(argv: Sequence[str] | None = None) -> tuple[argparse.Namespace, l
     )
     stream.add_argument("--stream_max_fps", type=float, default=None, help="vr-link-stream --max-fps.")
     stream.add_argument(
-        "--head_rgb", choices=("on", "off"), default=None,
+        "--head_rgb",
+        choices=("on", "off"),
+        default=None,
         help="vr-link-stream --head-rgb: the second video stream (head colour camera, VideoFrame.stream_id = "
         "HeadRgb) on top of the config file's head_rgb.enable (packaged configs: off). Needs a headset build "
         "that demultiplexes stream_id.",
@@ -146,16 +152,30 @@ def parse_args(argv: Sequence[str] | None = None) -> tuple[argparse.Namespace, l
 
     record = parser.add_argument_group("recorder (robot state, commands and camera frames from DDS; read only)")
     record.add_argument(
-        "--record", action="store_true",
+        "--record",
+        action="store_true",
         help="Also start the recorder: the headset's record toggle starts and stops a recording, the HUD shows the "
         "state. Subscribes the selected robot camera streams for the whole session.",
     )
-    record.add_argument("--record_root", type=Path, default=None, help="Recorder --record_root (default: recordings/ in the working directory).")
     record.add_argument(
-        "--record_cameras", type=str, default=None, metavar="STREAMS",
+        "--record_root",
+        type=Path,
+        default=None,
+        help="Recorder --record_root (default: recordings/ in the working directory).",
+    )
+    record.add_argument(
+        "--record_cameras",
+        type=str,
+        default=None,
+        metavar="STREAMS",
         help="Recorder --record_cameras: comma-separated camera streams, or 'none' (default: eyes_stereo,left_hand,right_hand).",
     )
-    record.add_argument("--record_image_max_hz", type=float, default=None, help="Recorder --record_image_max_hz (default 0: every received frame).")
+    record.add_argument(
+        "--record_image_max_hz",
+        type=float,
+        default=None,
+        help="Recorder --record_image_max_hz (default 0: every received frame).",
+    )
 
     parser.add_argument(
         "--grace",
@@ -201,11 +221,17 @@ def build_commands(
         else:
             config = packaged_stream_config(config_name)
         stream_argv = [
-            python, "-m", "vr_link.cli.stream",
-            "--source", source,
-            "--config", str(config),
-            "--dds-namespace", args.dds_namespace,
-            "--dds-domain", str(args.dds_domain_id),
+            python,
+            "-m",
+            "vr_link.cli.stream",
+            "--source",
+            source,
+            "--config",
+            str(config),
+            "--dds-namespace",
+            args.dds_namespace,
+            "--dds-domain",
+            str(args.dds_domain_id),
         ]
         encoder = args.stream_encoder or (SIM_DEFAULT_ENCODER if sim_defaults else None)
         if encoder:
@@ -217,11 +243,17 @@ def build_commands(
         commands.append(ChildCommand("vr-link-stream", stream_argv, dict(child_env)))
 
     producer_argv = [
-        python, "-m", "igris_c_teleop",
-        "--target", args.target,
-        "--dds_namespace", args.dds_namespace,
-        "--dds_domain_id", str(args.dds_domain_id),
-        "--dds_topic_naming", args.dds_topic_naming,
+        python,
+        "-m",
+        "igris_c_teleop",
+        "--target",
+        args.target,
+        "--dds_namespace",
+        args.dds_namespace,
+        "--dds_domain_id",
+        str(args.dds_domain_id),
+        "--dds_topic_naming",
+        args.dds_topic_naming,
     ]
     if interface and "--dds_interface" not in producer_args:
         producer_argv += ["--dds_interface", interface]
@@ -240,10 +272,15 @@ def build_commands(
         if option in producer_args:
             raise SystemExit(f"--record needs the producer's controller relay on DDS: it cannot run with {option}.")
     recorder_argv = [
-        python, "-m", "igris_c_teleop.app.recorder",
-        "--dds_namespace", args.dds_namespace,
-        "--dds_domain_id", str(args.dds_domain_id),
-        "--dds_topic_naming", args.dds_topic_naming,
+        python,
+        "-m",
+        "igris_c_teleop.app.recorder",
+        "--dds_namespace",
+        args.dds_namespace,
+        "--dds_domain_id",
+        str(args.dds_domain_id),
+        "--dds_topic_naming",
+        args.dds_topic_naming,
     ]
     if interface:
         recorder_argv += ["--dds_interface", interface]
@@ -263,7 +300,9 @@ def build_commands(
         value = _option_value(producer_args, option)
         if value is not None:
             recorder_argv += [option, value]
-    commands.append(ChildCommand("recorder", recorder_argv, dict(child_env), essential=False, startup_s=RECORDER_STARTUP_SEC))
+    commands.append(
+        ChildCommand("recorder", recorder_argv, dict(child_env), essential=False, startup_s=RECORDER_STARTUP_SEC)
+    )
     return commands
 
 

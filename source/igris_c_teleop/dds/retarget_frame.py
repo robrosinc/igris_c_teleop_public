@@ -60,8 +60,10 @@ def encode_retarget_frame(
             raise ValueError(f"frame lacks required key {key!r}.")
 
     bodies = [str(name) for name in np.asarray(frame["link_body_list"]).reshape(-1)]
-    if not 0 < len(bodies) <= 256 or len(set(bodies)) != len(bodies) or any(
-        not name or "," in name or ":" in name for name in bodies
+    if (
+        not 0 < len(bodies) <= 256
+        or len(set(bodies)) != len(bodies)
+        or any(not name or "," in name or ":" in name for name in bodies)
     ):
         raise ValueError(f"invalid link_body_list: {bodies!r}.")
     body_count = len(bodies)
@@ -92,7 +94,9 @@ def encode_retarget_frame(
             raise ValueError("V2 reference requires record_meta frame_idx and unix_ms.")
         header = json.dumps(
             {"link_body_list": bodies, "record_meta": meta},
-            separators=(",", ":"), ensure_ascii=True, allow_nan=False,
+            separators=(",", ":"),
+            ensure_ascii=True,
+            allow_nan=False,
         )
         frame_id = f"{RETARGET_V2_TAG}:{header}"
         if len(frame_id) > 16384:

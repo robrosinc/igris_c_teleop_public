@@ -30,8 +30,16 @@ CAMERA_STREAMS: dict[str, CameraStream] = {
             ("sensor/eyes_stereo/left/camera_info", "sensor/eyes_stereo/right/camera_info"),
             (1280, 480),
         ),
-        CameraStream("left_hand", "sensor/left_hand/compressed", ("hand_left",), ("sensor/left_hand/camera_info",), (640, 480)),
-        CameraStream("right_hand", "sensor/right_hand/compressed", ("hand_right",), ("sensor/right_hand/camera_info",), (640, 480)),
+        CameraStream(
+            "left_hand", "sensor/left_hand/compressed", ("hand_left",), ("sensor/left_hand/camera_info",), (640, 480)
+        ),
+        CameraStream(
+            "right_hand",
+            "sensor/right_hand/compressed",
+            ("hand_right",),
+            ("sensor/right_hand/camera_info",),
+            (640, 480),
+        ),
         CameraStream("d435_color", "sensor/d435_color/compressed", ("head_rgb",), ("sensor/d435_color/camera_info",)),
     )
 }
@@ -45,7 +53,9 @@ def check_camera_selection(streams: Iterable[str]) -> tuple[str, ...]:
     selection = tuple(str(name) for name in streams)
     unknown = [name for name in selection if name not in CAMERA_STREAMS]
     if unknown:
-        raise ValueError(f"unknown camera stream {unknown[0]!r}; expected one of {sorted(CAMERA_STREAMS)} or {NO_CAMERAS!r}")
+        raise ValueError(
+            f"unknown camera stream {unknown[0]!r}; expected one of {sorted(CAMERA_STREAMS)} or {NO_CAMERAS!r}"
+        )
     if len(set(selection)) != len(selection):
         raise ValueError(f"a camera stream is named twice: {list(selection)}")
     return selection

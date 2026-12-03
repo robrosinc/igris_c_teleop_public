@@ -110,7 +110,13 @@ from ..uplink.walk import (
     ThumbstickWalk,
     WalkStream,
 )
-from ..uplink.vrs1_source import DEFAULT_POSE_PORT, Vrs1FileSource, build_human_data, open_live_device, skeleton_complete
+from ..uplink.vrs1_source import (
+    DEFAULT_POSE_PORT,
+    Vrs1FileSource,
+    build_human_data,
+    open_live_device,
+    skeleton_complete,
+)
 from .targets import DEFAULT_TARGET, TARGETS, is_simulator
 from .viewer import DEFAULT_VIEWER_FPS, ReferenceViewer
 
@@ -131,27 +137,50 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     vr = parser.add_argument_group("VRS1 input")
     vr.add_argument("--pose_host", type=str, default="0.0.0.0", help="Interface the VRS1 listener binds to.")
-    vr.add_argument("--pose_port", type=int, default=DEFAULT_POSE_PORT, help="TCP port the headset's VRS1 uplink connects to.")
-    vr.add_argument("--stale_timeout", type=float, default=0.5, help="Seconds without a VRS1 record before the device counts as disconnected.")
-    vr.add_argument("--replay_vrs1", type=Path, default=None, help="Loop a .vrs1 recording instead of listening for the headset.")
+    vr.add_argument(
+        "--pose_port", type=int, default=DEFAULT_POSE_PORT, help="TCP port the headset's VRS1 uplink connects to."
+    )
+    vr.add_argument(
+        "--stale_timeout",
+        type=float,
+        default=0.5,
+        help="Seconds without a VRS1 record before the device counts as disconnected.",
+    )
+    vr.add_argument(
+        "--replay_vrs1", type=Path, default=None, help="Loop a .vrs1 recording instead of listening for the headset."
+    )
 
     retarget = parser.add_argument_group("retargeting")
     retarget.add_argument("--robot", type=str, default=DEFAULT_ROBOT, help="GMR target robot.")
     retarget.add_argument("--actual_human_height", type=float, default=1.65, help="Operator height passed to GMR (m).")
     retarget.add_argument(
-        "--target_fps", type=float, default=100.0,
+        "--target_fps",
+        type=float,
+        default=100.0,
         help="Loop rate (Hz): the headset is polled and the DDS outputs are written at this rate. The reference "
         "frame is retargeted and published once per new headset record (see --no_source_timing).",
     )
     retarget.add_argument(
-        "--no_source_timing", action="store_true",
+        "--no_source_timing",
+        action="store_true",
         help="Timing as before 2026-11-26: retarget and publish the newest record on every loop tick, velocities "
         "from the host clock, no session_id / source_timestamp_ns / source_session_id in record_meta.",
     )
-    retarget.add_argument("--velocity_lpf_hz", type=float, default=8.0, help="First-order LPF cutoff for published velocities; 0 disables.")
-    retarget.add_argument("--zero_velocity_frames", type=int, default=10, help="Frames after (re)connection that publish zero velocities.")
-    retarget.add_argument("--invert_neck_yaw", action="store_true", help="Negate the HMD-derived neck yaw before publishing.")
-    retarget.add_argument("--invert_neck_pitch", action="store_true", help="Negate the HMD-derived neck pitch before publishing.")
+    retarget.add_argument(
+        "--velocity_lpf_hz",
+        type=float,
+        default=8.0,
+        help="First-order LPF cutoff for published velocities; 0 disables.",
+    )
+    retarget.add_argument(
+        "--zero_velocity_frames", type=int, default=10, help="Frames after (re)connection that publish zero velocities."
+    )
+    retarget.add_argument(
+        "--invert_neck_yaw", action="store_true", help="Negate the HMD-derived neck yaw before publishing."
+    )
+    retarget.add_argument(
+        "--invert_neck_pitch", action="store_true", help="Negate the HMD-derived neck pitch before publishing."
+    )
     retarget.add_argument(
         "--finger_source",
         choices=FINGER_SOURCES,
@@ -163,7 +192,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
     dds = parser.add_argument_group("SDK DDS")
     dds.add_argument(
-        "--reference_only", action="store_true",
+        "--reference_only",
+        action="store_true",
         help="Publish only the motion reference. Disable hand and walking commands, mode requests, and other outputs.",
     )
     dds.add_argument("--dds_domain_id", type=int, default=0)
@@ -179,12 +209,28 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=None,
         help="Pin CycloneDDS to one network interface (e.g. 'lo' for same-PC simulator loopback); unset honours $CYCLONEDDS_URI / defaults.",
     )
-    dds.add_argument("--dds_topic_naming", choices=TOPIC_NAMINGS, default="native", help="Must match the robot's igris_c.network.dds_topic_naming.")
-    dds.add_argument("--hand_dds_topic", type=str, default=DEFAULT_HAND_TOPIC, help="Bare HandCmd topic (resolved under the namespace).")
-    dds.add_argument("--control_mode_timeout_ms", type=int, default=3000, help="Service timeout per control-mode request.")
-    dds.add_argument("--no_mode_events", action="store_true", help="Ignore controller buttons (no control-mode requests).")
     dds.add_argument(
-        "--retarget_dds_version", type=int, choices=(1, 2),
+        "--dds_topic_naming",
+        choices=TOPIC_NAMINGS,
+        default="native",
+        help="Must match the robot's igris_c.network.dds_topic_naming.",
+    )
+    dds.add_argument(
+        "--hand_dds_topic",
+        type=str,
+        default=DEFAULT_HAND_TOPIC,
+        help="Bare HandCmd topic (resolved under the namespace).",
+    )
+    dds.add_argument(
+        "--control_mode_timeout_ms", type=int, default=3000, help="Service timeout per control-mode request."
+    )
+    dds.add_argument(
+        "--no_mode_events", action="store_true", help="Ignore controller buttons (no control-mode requests)."
+    )
+    dds.add_argument(
+        "--retarget_dds_version",
+        type=int,
+        choices=(1, 2),
         help="Reference format. Defaults to v1 for existing Isaac receivers and v2 for the inference node.",
     )
     dds.add_argument(
@@ -209,7 +255,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         f"session_id, connected, 14 controller axes) read by episode recorders such as the hit-tasks Isaac bridge. "
         f"Default {DEFAULT_CONTROLLER_TOPIC}; published while the skeleton is connected.",
     )
-    dds.add_argument("--no_controller_dds", action="store_true", help="Do not relay the headset controller state / recording toggle on DDS.")
+    dds.add_argument(
+        "--no_controller_dds",
+        action="store_true",
+        help="Do not relay the headset controller state / recording toggle on DDS.",
+    )
     dds.add_argument(
         "--motion_feedback_dds_topic",
         type=str,
@@ -223,10 +273,30 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
     walk = parser.add_argument_group("walk velocity (cmd_vel from the thumbsticks, robot walk mode)")
     walk.add_argument("--no_walk_dds", action="store_true", help="Do not publish cmd_vel (thumbsticks ignored).")
-    walk.add_argument("--cmd_vel_dds_topic", type=str, default=DEFAULT_CMD_VEL_TOPIC, help="Bare TwistStamped topic (resolved under the namespace).")
-    walk.add_argument("--walk_max_linear", type=float, default=DEFAULT_MAX_LINEAR, help="Walk speed (vx, vy) at full left-stick deflection (m/s); gamepad kMaxLinear.")
-    walk.add_argument("--walk_max_yaw_rate", type=float, default=DEFAULT_MAX_YAW_RATE, help="Turn rate at full right-stick deflection (rad/s); gamepad kMaxAngular.")
-    walk.add_argument("--walk_deadzone", type=float, default=DEFAULT_DEADZONE, help="Stick deadzone in [0, 1): radial on the left stick, scalar on the right; gamepad kDeadzone.")
+    walk.add_argument(
+        "--cmd_vel_dds_topic",
+        type=str,
+        default=DEFAULT_CMD_VEL_TOPIC,
+        help="Bare TwistStamped topic (resolved under the namespace).",
+    )
+    walk.add_argument(
+        "--walk_max_linear",
+        type=float,
+        default=DEFAULT_MAX_LINEAR,
+        help="Walk speed (vx, vy) at full left-stick deflection (m/s); gamepad kMaxLinear.",
+    )
+    walk.add_argument(
+        "--walk_max_yaw_rate",
+        type=float,
+        default=DEFAULT_MAX_YAW_RATE,
+        help="Turn rate at full right-stick deflection (rad/s); gamepad kMaxAngular.",
+    )
+    walk.add_argument(
+        "--walk_deadzone",
+        type=float,
+        default=DEFAULT_DEADZONE,
+        help="Stick deadzone in [0, 1): radial on the left stick, scalar on the right; gamepad kDeadzone.",
+    )
     walk.add_argument("--walk_invert_lateral", action="store_true", help="Flip the left-stick x -> vy sign.")
     walk.add_argument("--walk_invert_yaw", action="store_true", help="Flip the right-stick x -> yaw rate sign.")
     walk.add_argument(
@@ -237,44 +307,84 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
 
     converge = parser.add_argument_group("convergence ramp (reference starts at the robot's measured pose)")
-    converge.add_argument("--no_converge", action="store_true", help="Disable the ramp: the reference jumps to the operator as before.")
     converge.add_argument(
-        "--converge_seconds", type=float, default=1.0,
+        "--no_converge", action="store_true", help="Disable the ramp: the reference jumps to the operator as before."
+    )
+    converge.add_argument(
+        "--converge_seconds",
+        type=float,
+        default=1.0,
         help="Shortest smoothstep blend time from LowState to the live reference. The ramp ends as soon as every joint is "
         "within the settle tolerance; for a large gap the blend is stretched so that the joint with the largest gap "
         "peaks at the rate cap and all joints move in step.",
     )
-    converge.add_argument("--converge_max_rad_s", type=float, default=0.6, help="Per-joint rate cap while converging (0 = no cap).")
     converge.add_argument(
-        "--converge_per_joint", action="store_true",
+        "--converge_max_rad_s", type=float, default=0.6, help="Per-joint rate cap while converging (0 = no cap)."
+    )
+    converge.add_argument(
+        "--converge_per_joint",
+        action="store_true",
         help="Do not stretch the blend: fixed --converge_seconds, each joint capped on its own (the behaviour before the "
         "in-step ramp; joints with small gaps arrive first).",
     )
     converge.add_argument(
-        "--converge_joints", choices=CONVERGE_JOINT_SETS, default="upper",
+        "--converge_joints",
+        choices=CONVERGE_JOINT_SETS,
+        default="upper",
         help="Joints the ramp shapes. upper (default): shoulders, elbows, wrists and neck; the waist and leg reference "
         "follows the operator at once, without a ramp. all: every joint (the behaviour before 2026-11-26).",
     )
     converge.add_argument(
-        "--no_converge_root", action="store_true",
+        "--no_converge_root",
+        action="store_true",
         help="Leave the root pose (torso tilt and height) at the operator's live value while the joints ramp, instead of "
         "recomputing it from the ramped joints with the feet kept on the live reference's feet. Only matters with "
         "--converge_joints all: with upper no leg joint is ramped and the root is live anyway.",
     )
     converge.add_argument(
-        "--no_resume_anchor", action="store_true",
+        "--no_resume_anchor",
+        action="store_true",
         help="Do not align the operator's heading and position at a Start/Resume to the last retargeted skeleton: a turn "
         "or a walk while paused then reaches the reference as a jump.",
     )
-    converge.add_argument("--converge_hand_rate", type=float, default=1.0, help="Normalized hand command rate cap (1/s) while converging.")
-    converge.add_argument("--lowstate_max_age", type=float, default=0.5, help="A trigger with an older LowState waits, holding the reference, until a fresh one arrives (seconds).")
-    converge.add_argument("--lowstate_dds_topic", type=str, default=DEFAULT_LOWSTATE_TOPIC, help="Bare LowState topic (robot joint positions).")
-    converge.add_argument("--robotstate_dds_topic", type=str, default=DEFAULT_ROBOTSTATE_TOPIC, help="Bare RobotState topic (control mode).")
+    converge.add_argument(
+        "--converge_hand_rate", type=float, default=1.0, help="Normalized hand command rate cap (1/s) while converging."
+    )
+    converge.add_argument(
+        "--lowstate_max_age",
+        type=float,
+        default=0.5,
+        help="A trigger with an older LowState waits, holding the reference, until a fresh one arrives (seconds).",
+    )
+    converge.add_argument(
+        "--lowstate_dds_topic",
+        type=str,
+        default=DEFAULT_LOWSTATE_TOPIC,
+        help="Bare LowState topic (robot joint positions).",
+    )
+    converge.add_argument(
+        "--robotstate_dds_topic",
+        type=str,
+        default=DEFAULT_ROBOTSTATE_TOPIC,
+        help="Bare RobotState topic (control mode).",
+    )
 
     hold = parser.add_argument_group("arm hold (bare hand untracked)")
-    hold.add_argument("--arm_hold", choices=("on", "off"), default="on", help="Freeze an arm's 7 joints while its bare hand is untracked or its body joints are invalid.")
-    hold.add_argument("--arm_hold_release_s", type=float, default=0.2, help="Hand must be tracked this long before the hold releases.")
-    hold.add_argument("--arm_hold_release_rad_s", type=float, default=0.5, help="Rate cap of the release ramp back to the live reference.")
+    hold.add_argument(
+        "--arm_hold",
+        choices=("on", "off"),
+        default="on",
+        help="Freeze an arm's 7 joints while its bare hand is untracked or its body joints are invalid.",
+    )
+    hold.add_argument(
+        "--arm_hold_release_s", type=float, default=0.2, help="Hand must be tracked this long before the hold releases."
+    )
+    hold.add_argument(
+        "--arm_hold_release_rad_s",
+        type=float,
+        default=0.5,
+        help="Rate cap of the release ramp back to the live reference.",
+    )
 
     viewer = parser.add_argument_group("Viewer (operator PC, display only)")
     viewer.add_argument(
@@ -284,9 +394,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "skeleton). The window runs inside this process (keep it open during a session) and is skipped on a host "
         "without a display.",
     )
-    viewer.add_argument("--viewer_fps", type=float, default=DEFAULT_VIEWER_FPS, help="Viewer update rate (Hz); the loop rate is unchanged.")
+    viewer.add_argument(
+        "--viewer_fps",
+        type=float,
+        default=DEFAULT_VIEWER_FPS,
+        help="Viewer update rate (Hz); the loop rate is unchanged.",
+    )
 
-    parser.add_argument("--measure_fps", action="store_true", help="Print solve rate, IK time and output counters every 2 s.")
+    parser.add_argument(
+        "--measure_fps", action="store_true", help="Print solve rate, IK time and output counters every 2 s."
+    )
     parser.add_argument("--log_level", type=str, default="INFO")
     args = parser.parse_args(argv)
     if args.retarget_dds_version is None:
@@ -310,7 +427,9 @@ def _build_reference_frame(
     if tick is None or tick.source_ns is None:
         return builder.build(qpos, now)
     # One source_session_id per continuous headset clock: the consumer restarts its history when it changes.
-    return builder.build(qpos, now, source_timestamp_ns=tick.source_ns, source_session_id=f"{session_id}:{tick.segment}")
+    return builder.build(
+        qpos, now, source_timestamp_ns=tick.source_ns, source_session_id=f"{session_id}:{tick.segment}"
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -400,7 +519,9 @@ def main(argv: list[str] | None = None) -> int:
         "on" if arm_hold.enabled else "off",
         args.arm_hold_release_s,
         args.arm_hold_release_rad_s,
-        "on" if converge.enabled else ("off (--no_converge)" if args.no_converge else "off (needs DDS LowState; --reference_only)"),
+        "on"
+        if converge.enabled
+        else ("off (--no_converge)" if args.no_converge else "off (needs DDS LowState; --reference_only)"),
         args.converge_joints,
         converge.ramp_indices.size,
         converge.hinge_indices.size,
@@ -454,9 +575,7 @@ def main(argv: list[str] | None = None) -> int:
             )
         except ValueError as exc:
             raise SystemExit(f"--dds_*: {exc}") from exc
-        retarget_dds = RetargetFrameDdsPublisher(
-            channel, args.retarget_dds_topic, version=args.retarget_dds_version
-        )
+        retarget_dds = RetargetFrameDdsPublisher(channel, args.retarget_dds_topic, version=args.retarget_dds_version)
         retarget_dds.publish_active(False, stamp=time.time())
         logger.info("Motion reference v%d on %s", args.retarget_dds_version, retarget_dds.resolved_topic)
 
@@ -521,7 +640,11 @@ def main(argv: list[str] | None = None) -> int:
                 converge.low_level_modes = low_level_modes_from_sdk(channel.sdk)
                 lowstate_dds = LowStateSubscriber(channel, args.lowstate_dds_topic)
                 mode_dds = RobotModeSubscriber(channel, args.robotstate_dds_topic)
-                logger.info("Convergence ramp triggers: VRS1 teleop_state RESUMING, robot modes %s on %s", sorted(converge.low_level_modes), mode_dds.resolved_topic)
+                logger.info(
+                    "Convergence ramp triggers: VRS1 teleop_state RESUMING, robot modes %s on %s",
+                    sorted(converge.low_level_modes),
+                    mode_dds.resolved_topic,
+                )
         if args.replay_vrs1 is not None:
             device = Vrs1FileSource(args.replay_vrs1)
             logger.info("Replaying %d VRS1 records from %s", len(device), args.replay_vrs1)
@@ -579,7 +702,9 @@ def main(argv: list[str] | None = None) -> int:
             for event in events.update(connected, state):
                 if control is not None:
                     control.request(event)
-                logger.warning("controller event: %s%s", event, "" if control is not None else " (mode requests disabled)")
+                logger.warning(
+                    "controller event: %s%s", event, "" if control is not None else " (mode requests disabled)"
+                )
 
             if walk_dds is not None:
                 # Stream only while a stick is deflected, then a stop burst (release, pause, skeleton lost):
@@ -711,7 +836,9 @@ def main(argv: list[str] | None = None) -> int:
                 # Same wall-clock sample as the RefState stamp; only while connected, like every other output.
                 try:
                     controller_dds.publish(
-                        controller_sample_from_vr_state(state, session_id=session_id, connected=True, stamp_ns=int(now * 1e9))
+                        controller_sample_from_vr_state(
+                            state, session_id=session_id, connected=True, stamp_ns=int(now * 1e9)
+                        )
                     )
                 except Exception as exc:
                     if now - last_dds_error_log > 2.0:
@@ -743,7 +870,9 @@ def main(argv: list[str] | None = None) -> int:
                     hands_text = ""
                     if hands.enabled and hand_values is not None:
                         left_source, right_source = hands.active_sources
-                        hands_text = f", hands L:{left_source} R:{right_source} q_right={np.round(hand_values[:6], 2).tolist()}"
+                        hands_text = (
+                            f", hands L:{left_source} R:{right_source} q_right={np.round(hand_values[:6], 2).tolist()}"
+                        )
                         if hand_dds is not None:
                             hands_text += f", HandCmd written {hand_dds.published} (rejected {hand_dds.rejected})"
                     if walk_dds is not None:
@@ -752,7 +881,9 @@ def main(argv: list[str] | None = None) -> int:
                             f"written {walk_dds.published} (rejected {walk_dds.rejected})"
                         )
                     if retarget_dds is not None:
-                        hands_text += f", RetargetDDS written {retarget_dds.published} (rejected {retarget_dds.rejected})"
+                        hands_text += (
+                            f", RetargetDDS written {retarget_dds.published} (rejected {retarget_dds.rejected})"
+                        )
                     if ref_dds is not None:
                         hands_text += f", RefState written {ref_dds.published} (rejected {ref_dds.rejected})"
                     if controller_dds is not None:
@@ -766,9 +897,14 @@ def main(argv: list[str] | None = None) -> int:
                         else ""
                     )
                     if status.waiting:
-                        converge_text = "WAITING for LowState (reference %s)" % ("held" if status.publish else "not published")
+                        converge_text = "WAITING for LowState (reference %s)" % (
+                            "held" if status.publish else "not published"
+                        )
                     elif status.converging:
-                        converge_text = "ACTIVE (blend %.0f%%, residual %.3f rad)" % (100 * status.progress, status.residual)
+                        converge_text = "ACTIVE (blend %.0f%%, residual %.3f rad)" % (
+                            100 * status.progress,
+                            status.residual,
+                        )
                     else:
                         converge_text = "idle"
                     shaping_text = (
@@ -792,8 +928,7 @@ def main(argv: list[str] | None = None) -> int:
                             viewer_text = ", viewer off"
                     logger.info(
                         # solve = headset records retargeted (the headset's record rate); loop = poll / DDS rate.
-                        "solve %.1f Hz (loop %.1f Hz), IK %.1f ms avg, DDS retarget %d, "
-                        "neck %s%s%s%s%s",
+                        "solve %.1f Hz (loop %.1f Hz), IK %.1f ms avg, DDS retarget %d, neck %s%s%s%s%s",
                         window_count / elapsed,
                         window_ticks / elapsed,
                         1e3 * window_ik_seconds / max(1, window_count),
