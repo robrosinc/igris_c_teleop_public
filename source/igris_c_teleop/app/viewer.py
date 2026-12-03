@@ -3,7 +3,7 @@
 Shows, on the operator PC, what the producer is publishing:
 
   * the robot at the shaped reference ``qpos`` (after the neck override, arm hold and the convergence
-    ramp), i.e. the pose that goes out on ``/gmr/teleop/retarget_frame``;
+    ramp), i.e. the pose that goes out on DDS ``<ns>/teleop/retarget_frame``;
   * the GMR IK targets of the same tick (``GeneralMotionRetargeting.scaled_human_data``: the scaled,
     offset and ground-aligned human bodies the solver pulls the robot links to) as RGB frames joined
     by skeleton bones.
