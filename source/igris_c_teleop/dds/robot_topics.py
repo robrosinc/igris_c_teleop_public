@@ -198,7 +198,9 @@ def decode_handstate(message: Any) -> HandState:
 
 
 def decode_robotstate(message: Any) -> RobotMode:
-    return RobotMode(state=int(message.state()), environment=int(message.environment()), stamp_ns=header_stamp_ns(message))
+    return RobotMode(
+        state=int(message.state()), environment=int(message.environment()), stamp_ns=header_stamp_ns(message)
+    )
 
 
 def decode_lowcmd(message: Any) -> BodyCommand:
@@ -268,7 +270,15 @@ def _stop(subscriber: Any, topic: str) -> None:
 class LatestTopicReader(Generic[T]):
     """One SDK subscriber keeping the newest decoded sample with its receive time."""
 
-    def __init__(self, channel: DdsChannel, subscriber_class: str, topic: str, decode: Callable[[Any], T], *, qos: str = "SensorData") -> None:
+    def __init__(
+        self,
+        channel: DdsChannel,
+        subscriber_class: str,
+        topic: str,
+        decode: Callable[[Any], T],
+        *,
+        qos: str = "SensorData",
+    ) -> None:
         self.topic = str(topic)
         self.resolved_topic = channel.resolve(self.topic)
         self._decode = decode
@@ -308,7 +318,9 @@ class CameraStreamReader:
     it to a Python list on every access. ``take`` hands every kept frame out once, in arrival order.
     """
 
-    def __init__(self, channel: DdsChannel, stream: CameraStream, *, max_hz: float = 0.0, max_pending: int = CAMERA_QUEUE_FRAMES) -> None:
+    def __init__(
+        self, channel: DdsChannel, stream: CameraStream, *, max_hz: float = 0.0, max_pending: int = CAMERA_QUEUE_FRAMES
+    ) -> None:
         if max_hz < 0.0:
             raise ValueError("max_hz must not be negative")
         self.stream = stream
@@ -391,13 +403,17 @@ class CameraStreamReader:
 class RobotTopics:
     """Every robot topic a recording reads: state, commands, the selected camera streams."""
 
-    def __init__(self, channel: DdsChannel, *, names: RobotTopicNames = RobotTopicNames(), image_max_hz: float = 0.0) -> None:
+    def __init__(
+        self, channel: DdsChannel, *, names: RobotTopicNames = RobotTopicNames(), image_max_hz: float = 0.0
+    ) -> None:
         self._channel = channel
         self._image_max_hz = float(image_max_hz)
         self.names = names
         self._body = LatestTopicReader(channel, "LowStateSubscriber", names.lowstate, decode_lowstate)
         self._hand = LatestTopicReader(channel, "HandStateSubscriber", names.handstate, decode_handstate)
-        self._mode = LatestTopicReader(channel, "RobotStateSubscriber", names.robotstate, decode_robotstate, qos="Default")
+        self._mode = LatestTopicReader(
+            channel, "RobotStateSubscriber", names.robotstate, decode_robotstate, qos="Default"
+        )
         self._command = LatestTopicReader(channel, "LowCmdSubscriber", names.lowcmd, decode_lowcmd)
         self._hand_command = LatestTopicReader(channel, "HandCmdSubscriber", names.handcmd, decode_handcmd)
         self._base = LatestTopicReader(channel, "TwistStampedSubscriber", names.cmd_vel, decode_twist, qos="Default")
@@ -434,7 +450,9 @@ class RobotTopics:
                 reader.arm()
             self._cameras[name] = reader
             for camera, topic in zip(stream.cameras, stream.info_topics):
-                self._camera_info[camera] = LatestTopicReader(self._channel, "CameraInfoSubscriber", topic, decode_camera_info)
+                self._camera_info[camera] = LatestTopicReader(
+                    self._channel, "CameraInfoSubscriber", topic, decode_camera_info
+                )
             logger.info("Camera stream %s subscribed on %s", name, reader.resolved_topic)
 
     def arm_cameras(self) -> None:
@@ -468,14 +486,21 @@ class RobotTopics:
     def camera_info(self) -> dict[str, Received[CameraCalibration]]:
         """Newest CameraInfo by camera name, for the cameras that published one."""
 
-        return {camera: sample for camera, reader in self._camera_info.items() if (sample := reader.latest()) is not None}
+        return {
+            camera: sample for camera, reader in self._camera_info.items() if (sample := reader.latest()) is not None
+        }
 
     def counters(self) -> dict[str, Any]:
-        counts: dict[str, Any] = {reader.topic: dict(received=reader.received, errors=reader.errors) for reader in self._state_readers()}
+        counts: dict[str, Any] = {
+            reader.topic: dict(received=reader.received, errors=reader.errors) for reader in self._state_readers()
+        }
         for name, reader in self._cameras.items():
             counts[name] = dict(
-                received=reader.received, kept=reader.kept, overflowed=reader.overflowed,
-                invalid_stamps=reader.invalid_stamps, errors=reader.errors,
+                received=reader.received,
+                kept=reader.kept,
+                overflowed=reader.overflowed,
+                invalid_stamps=reader.invalid_stamps,
+                errors=reader.errors,
             )
         return counts
 

@@ -64,18 +64,28 @@ def build_state_row(
         body, imu = snapshot.body.value, snapshot.body.value.imu
         row["capture_epoch_ns"] = int(body.stamp_ns)
         row["body"] = dict(
-            stamp_ns=int(body.stamp_ns), received_monotonic_s=snapshot.body.received_at,
-            q=body.q, dq=body.dq, tau_est=body.tau_est, frame_id=body.frame_id,
+            stamp_ns=int(body.stamp_ns),
+            received_monotonic_s=snapshot.body.received_at,
+            q=body.q,
+            dq=body.dq,
+            tau_est=body.tau_est,
+            frame_id=body.frame_id,
         )
         row["imu"] = dict(
-            stamp_ns=int(imu.stamp_ns), quat_wxyz=imu.quat_wxyz, gyro=imu.gyro, accel=imu.accel,
-            orientation_valid=bool(imu.orientation_valid), frame_id=imu.frame_id,
+            stamp_ns=int(imu.stamp_ns),
+            quat_wxyz=imu.quat_wxyz,
+            gyro=imu.gyro,
+            accel=imu.accel,
+            orientation_valid=bool(imu.orientation_valid),
+            frame_id=imu.frame_id,
         )
     if snapshot.hand is not None:
         hand = snapshot.hand.value
         row["hand"] = dict(
-            stamp_ns=int(hand.stamp_ns), received_monotonic_s=snapshot.hand.received_at,
-            value=hand.value, status_bits=hand.status_bits,
+            stamp_ns=int(hand.stamp_ns),
+            received_monotonic_s=snapshot.hand.received_at,
+            value=hand.value,
+            status_bits=hand.status_bits,
         )
     if snapshot.base is not None:
         base = snapshot.base.value
