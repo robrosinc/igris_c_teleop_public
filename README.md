@@ -4,18 +4,26 @@ VR teleoperation producer for the **IGRIS-C** humanoid.
 
 The VR headset (`vr_system`) streams the operator's full-body skeleton, head pose, hands and
 controller state to this host over TCP (`vr_link`). This producer retargets the human motion
-onto the IGRIS-C robot with [GMR](https://github.com/YanjieZe/GMR), shapes the result so the
-robot never receives a sudden jump, and publishes the reference motion as a ROS 2 topic for the
-whole-body policy (`igris_c_inference_node`). Hand commands and control-mode switches go to
-the robot directly over DDS (`igris_c_sdk`).
+onto IGRIS-C, shapes the reference for smooth transitions, and publishes it to
+`igris_c_inference_node` using DDS through `igris_c_sdk`. The producer sends hand,
+walking, and control-mode commands over the same SDK. [GMR](https://github.com/YanjieZe/GMR)
 
 > The DDS output of this producer moves a real robot and switches its control mode.
 > Validate on a simulator or with torque off before connecting to hardware.
 
-Each [release](https://github.com/robrosinc/igris_c_teleop_public/releases) of this repository
-attaches the `vr_system` headset app (APK) it was tested with. From v2.3.0 the two are versioned
-separately: use the APK attached to the release you checked out, whatever its version number.
-[CHANGELOG.md](CHANGELOG.md) lists what changed in each version and the compatible set.
+## Release compatibility
+
+Use teleop `v2.4.0` with `vr_system_v2.2.0.apk`. The producer and headset app
+have separate versions. [Headset APK](https://github.com/robrosinc/igris_c_teleop_public/releases/tag/v2.3.0)
+
+| Component | Compatible version |
+| --- | --- |
+| Inference for GMT and HWC | `igris_c_inference_public` v1.1.x. [Compatible checkout](https://github.com/robrosinc/igris_c_inference_public/tree/5241c4cb43220b82e2b78c89f5def0b2129e4b33) |
+| Robot software | `igris_c` v2.x.x |
+
+For GMT or HWC, upgrade the producer and inference together to use SDK DDS
+v2 references. Existing Isaac Sim receivers use v1 with `--target isaac`.
+Both formats use `<ns>/teleop/retarget_frame`. [Release notes and upgrade details](CHANGELOG.md#240---2026-12-02)
 
 ## Pipeline
 
@@ -27,9 +35,9 @@ igris_c_teleop
    ├─ retarget      GMR: human skeleton -> IGRIS-C joints, neck from head pose
    ├─ shaping       resume anchor, convergence ramp, arm hold (see below)
    └─ outputs
-        ├─ ROS 2  reference motion frame  ──>  igris_c_inference_node  ──>  robot (lowcmd)
+        ├─ DDS    reference motion frame   ──>  igris_c_inference_node  ──>  robot (lowcmd)
         ├─ DDS    hand command            ──>  robot
-        ├─ DDS    walk velocity (cmd_vel) ──>  robot   (thumbsticks; consumed in walk mode)
+        ├─ DDS    walk velocity (cmd_vel)  ──>  robot or inference node (thumbsticks)
         ├─ DDS    control-mode request    ──>  robot   (controller buttons)
         └─ DDS    motion feedback         ──>  headset HUD (via vr-link-stream)
 
@@ -37,13 +45,13 @@ vr-link-stream (vr_link)   robot camera + robot state  ──>  headset   (start
 ```
 
 Source layout follows the pipeline (`source/igris_c_teleop/`): `uplink` (headset input),
-`retarget`, `shaping`, `ros` / `dds` (outputs), `app` (entry points).
+`retarget`, `shaping`, `dds` (outputs), `app` (entry points).
 
 ## Setup
 
 Requirements: Linux x86_64, git, [pixi](https://pixi.sh), network access to GitHub, conda-forge
-and PyPI. ROS 2 Jazzy, GMR, `vr_link` and the `igris_c_sdk` wheel are all installed into the
-pixi environment; no host ROS installation is used.
+and PyPI. Pixi installs the pinned `igris_c_sdk` wheel and sets up the GMR and
+`vr_link` submodules for the environment.
 
 ```bash
 git clone --recurse-submodules <this repo>
@@ -56,9 +64,7 @@ Or step by step:
 ```bash
 git submodule update --init --recursive
 pixi install
-pixi run check-env        # should print paths under .pixi/envs and `True`
-pixi run test             # unit and contract tests
-pixi run test-ros         # real rclpy round trip
+pixi run check-env        # should print the SDK path under .pixi/envs
 ```
 
 ## Run
@@ -70,22 +76,20 @@ reference frames arrive.
 1. Start the robot controller / bridge (DDS `lowstate`, `handcmd`, control-mode service).
 2. Start the teleop session.
    ```bash
-   pixi run teleop -- --dds_namespace igris_c_<unit> --dds_domain_id <id> --ros_domain_id <id> --target robot
+   pixi run --locked teleop -- --dds_namespace igris_c_IG00 --dds_domain_id 0 --target robot
    ```
    `teleop` runs the producer and `vr-link-stream` (camera and robot state back to the headset)
    as two supervised processes. `--target` names what the session drives: `robot`, `usb`,
    `mujoco`, `isaac` or `shm`. Extra arguments are passed to the producer.
 
-   The three identifiers must match the other side, or nothing arrives and no error is shown:
+   Match both settings to the inference profile and the robot bridge.
 
    | Option | Must match | Default |
    |---|---|---|
-   | `--dds_namespace` | robot bridge namespace (`<ns>/handcmd`, `<ns>/lowstate`, ...) | none, required |
+   | `--dds_namespace` | robot bridge namespace (`<ns>/handcmd`, `<ns>/lowstate`, …) | Required |
    | `--dds_domain_id` | robot bridge DDS domain | 0 |
-   | `--ros_domain_id` | inference node `domain_id` (`command.yaml`) | 91 |
-3. Start the inference node. It subscribes to the reference frame on
-   `/gmr/teleop/retarget_frame`, runs the policy and sends the joint command to the robot. It is
-   a separate repository: see
+3. Start the inference node. It reads v2 reference messages on
+   `<ns>/teleop/retarget_frame` and sends joint commands to the robot.
    [igris_c_inference_public](https://github.com/robrosinc/igris_c_inference_public).
 4. Put on the headset, start `vr_system` and put it in **Active**. Wait for
    `VR skeleton connected` in the log.
@@ -97,13 +101,16 @@ Variants:
 
 - **Without vision feedback (pass-through).** Run the same `teleop` session and check
   **NO CAMERA** on the headset's connect page.
-- **Simulator.** `--target mujoco` or `--target isaac`. With `isaac` the reference frame goes
-  out over CycloneDDS (`<ns>/teleop/retarget_frame`) instead of ROS 2.
+- **Simulator.** `--target mujoco` or `--target isaac`. Isaac defaults to v1 on
+  `<ns>/teleop/retarget_frame` for compatibility with existing Isaac receivers.
+  Use `--retarget_dds_version 2` when using Isaac with a v2 receiver.
 - **Producer alone.** `pixi run producer -- --dds_namespace igris_c_<unit>` runs without
   `vr-link-stream`, for debugging and for replaying a recording (`--replay_vrs1 <file>.vrs1`).
   It cannot run a live session with `vr_system` v2.2.0 or newer: the headset stays in Resuming.
-- **Viewer.** A MuJoCo window shows the published reference pose. It is skipped on a host
-  without a display; pass `--no_viewer` over `ssh -X`.
+- **Recording playback.** `pixi run --locked replay -- path/to/recording.vrs1`
+  plays back the pose on loopback in namespace `igris_c_replay`. It publishes
+  reference frames only.
+- **Viewer.** The producer opens a MuJoCo window when a display is available.
 
 `pixi run producer -- --help` lists all options.
 
@@ -143,15 +150,16 @@ before publishing. All of these are on by default:
   on the headset HUD. The headset also needs this feedback to become Active, so keep it on.
 
 The reference frame is published once per headset record (about 52 Hz) and timed by the headset
-clock; the DDS outputs run at 100 Hz. `--no_source_timing` restores one frame per 100 Hz tick.
+clock. The producer's command loop runs at 100 Hz. `--no_source_timing` restores one reference
+frame per loop tick.
 
 ## Verification checklist
 
 Before the first use on hardware, and after bumping a submodule or the SDK wheel:
 
-1. `pixi run check-env`, `pixi run test`, `pixi run test-ros` pass.
-2. Live headset in **Active**: `ros2 topic hz /gmr/teleop/retarget_frame` (`ROS_DOMAIN_ID=91`)
-   reports the headset's record rate, about 52 Hz. The inference node reports ready within 5 s.
+1. `pixi run check-env` passes.
+2. With the headset **Active**, the inference node reports ready. Use `--measure_fps` to log
+   the publication rate, about 52 Hz.
    Publishing stops on headset disconnect and resumes on reconnect.
 3. Torque off: the hand command arrives on the bridge at 100 Hz; each controller button sends
    exactly one control-mode request per press.

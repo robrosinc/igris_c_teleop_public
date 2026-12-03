@@ -4,6 +4,43 @@ Release history of the IGRIS-C VR teleoperation set: `igris_c_teleop` (this repo
 
 Versions are git tags of this repository. Up to v2.2.0, `igris_c_teleop` and `vr_system` carried the same version. From v2.3.0 they are versioned separately: each release attaches the `vr_system` APK it was tested with, and its **Compatible set** names that APK. Use the producer and the APK of the same release, whatever the APK's version number. A release that ships a new APK lists the APK's changes under `vr_system` with the APK version. The package version in `pyproject.toml` is not tied to the tags.
 
+## [2.4.0] - 2026-12-02
+
+All teleop targets publish motion references over SDK DDS. The release adds reference-only playback on loopback and pairs with `vr_system_v2.2.0.apk`.
+
+### Compatible set
+
+| Component | Version |
+| --- | --- |
+| `igris_c_teleop` | tag `v2.4.0` |
+| `vr_system` APK | `vr_system_v2.2.0.apk` (tag `v2.2.0`, `8ec4cb6`). [Download](https://github.com/robrosinc/igris_c_teleop_public/releases/tag/v2.3.0) |
+| `igris_c_inference_public` | v1.1.x with v2 SDK DDS motion-reference support. [Compatible checkout](https://github.com/robrosinc/igris_c_inference_public/tree/5241c4cb43220b82e2b78c89f5def0b2129e4b33) |
+| `igris_c` robot software | v2.x.x |
+| `vr_link` (submodule) | `341fce0` |
+| `gmr` (submodule) | `f3f78b1` |
+| `igris_c_sdk` wheel | `v2.1.1` |
+
+### igris_c_teleop
+
+#### Added
+
+- **Reference-only playback.** Use `--reference_only` to publish pose references without hand, walking, or mode commands. `pixi run replay -- <file>.vrs1` uses this mode on loopback. [Replay setup](README.md#run)
+- `--retarget_dds_version {1,2}` selects the format expected by the receiver.
+
+#### Changed
+
+- The Pixi environment uses conda-forge and PyPI packages alongside the pinned SDK wheel.
+
+### Interface changes
+
+- **DDS `<ns>/teleop/retarget_frame` (`Joy_`).** The `robot`, `usb`, `mujoco`, and `shm` targets default to v2. The `isaac` target defaults to v1 for the existing Isaac Sim bridge. Both formats use the same topic.
+- **v2 reference metadata.** `header.frame_id` starts with `igris_c.retarget_frame.v2:` and carries `link_body_list` and `record_meta` as JSON. Inference uses the frame counters, timestamps, and session IDs for resampling and restart recovery. Active-state transitions use `igris_c.retarget_active.v2`. [DDS reference contract](https://github.com/robrosinc/igris_c_inference_public/blob/5241c4cb43220b82e2b78c89f5def0b2129e4b33/docs/RETARGET_DDS.md)
+
+### Upgrade notes
+
+- Upgrade teleop and inference together for GMT and HWC. Match `--dds_namespace` and `--dds_domain_id` to the inference profile and the robot bridge. The bundled profiles use `igris_c_IG00` and domain `0`. [Launch instructions](README.md#run)
+- For HWC, use `--walk_stream_idle` to keep `cmd_vel` current while the thumbsticks are centered.
+
 ## [2.3.0] - 2026-12-01
 
 Thumbstick walking no longer overrides the phone app or the robot gamepad, `--target isaac` takes the motion reference over CycloneDDS, and the GMR height scale is back to the v2.1.3 formula. The headset app is unchanged: this release ships `vr_system_v2.2.0.apk`.
@@ -234,6 +271,8 @@ Compatible set: `igris_c_teleop` `f5ba9b3`, `vr_system` `396d461`, `vr_link` `ed
 
 - Controller tracked flag in the uplink, teleop state in `VRInputState`, `teleop/motion_feedback` reception.
 
+[2.4.0]: https://github.com/robrosinc/igris_c_teleop_public/compare/v2.3.0...v2.4.0
+[2.3.0]: https://github.com/robrosinc/igris_c_teleop_public/compare/v2.2.0...v2.3.0
 [2.2.0]: https://github.com/robrosinc/igris_c_teleop_public/compare/v2.1.3...v2.2.0
 [2.1.3]: https://github.com/robrosinc/igris_c_teleop_public/compare/v2.1.2...v2.1.3
 [2.1.2]: https://github.com/robrosinc/igris_c_teleop_public/compare/v2.1.1...v2.1.2

@@ -1,70 +1,56 @@
-"""vr_system headset teleoperation producer: VRS1 -> GMR -> ROS 2 frame + igris_c_sdk DDS.
+"""Retarget headset poses and publish the motion reference over SDK DDS.
 
-Pipeline::
+Robot topics share the selected DDS domain, namespace, and topic naming.
 
-    headset (vr_system pawn, VRS1 FlatBuffers over TCP, this host :9102)
-      -> vr_link.TcpVRDevice (gmr joint convention adapter)
-      -> SourceTimeline (--no_source_timing)                        the steps down to the ROS frame run once per new
-                                                                    headset record, timed on the headset clock; the DDS
-                                                                    outputs below keep the loop rate (--target_fps)
-      -> GeneralMotionRetargeting(xrobot -> robros_igris_c_v2)      body IK, 38 qpos
-      -> NeckOverride                                               HMD-relative neck into qpos
-      -> ArmHold                                                    arm joints frozen while the bare hand is untracked
-      -> ConvergeGate (LowState + robotstate + VRS1 teleop_state)   ramp from the robot's measured pose on Start /
-                                                                    Resume / low-level entry; arms and neck by
-                                                                    default, waist and legs live (--converge_joints)
-      -> RetargetFramePayloadBuilder                                the motion reference; --target picks one transport
-                                                                    (app/targets.py):
-           -> RetargetFrameRosPublisher (every target but isaac)    /gmr/teleop/retarget_frame (String, domain 91)
-                                                                    -> igris_c_inference_node (ONNX WBC -> DDS lowcmd)
-           -> RetargetFrameDdsPublisher (--target isaac)            <ns>/teleop/retarget_frame (DDS Joy_: frame + active
-                                                                    state) -> hit-igris-c-integration sim_robot
-      -> HandTargets -> HandCmdDdsPublisher                         <ns>/handcmd (DDS HandCmd, fingers bypass the policy)
-      -> ThumbstickWalk -> CmdVelDdsPublisher (--no_walk_dds)       <ns>/cmd_vel (DDS TwistStamped: left stick -> vx/vy,
-                                                                    right stick -> yaw rate, the robot's gamepad layout and
-                                                                    numbers; the robot's walk mode consumes it, the
-                                                                    low-level policy ignores it)
-      -> ControllerEvents -> ControlModeClient                      <ns>/service/control_mode/request (DDS service)
-      -> RefStateDdsPublisher (opt-in, --ref_dds_topic)             <ns>/gmr/refstate (DDS MasterArmState: the 31
-                                                                    retargeted joints, headset hand-overlay display only)
-      -> ControllerStatePublisher (vr_link, --no_controller_dds)    <ns>/vr/controller (DDS Joy_: headset-UI recording
-                                                                    toggle counter, session id, controller axes; read by
-                                                                    episode recorders such as the hit-tasks Isaac bridge)
-      -> MotionFeedbackPublisher (vr_link, --no_motion_feedback_dds) <ns>/teleop/motion_feedback (DDS Joy_: converging
-                                                                    flag, per-arm hold; vr-link-stream puts it into
-                                                                    Signals for the headset HUD. The progress axis is
-                                                                    deprecated and sent as 0)
-      -> ReferenceViewer (--no_viewer)                              MuJoCo window on this PC: the published reference
-                                                                    pose + the GMR IK targets, display only (app/viewer.py);
-                                                                    skipped on a host without a display
+Pipeline
+  The headset sends VRS1 poses and controller state over TCP (port 9102 by
+  default). GMR retargets each new headset record, and the neck override uses
+  the head pose to set the neck targets. --no_source_timing publishes on every
+  loop tick.
+  Arm hold freezes an arm while its bare hand is untracked. The convergence
+  ramp starts from measured robot joints on Start, Resume, or entry into
+  low-level control. It ramps arms and neck by default. Use --converge_joints
+  all to include the waist and legs.
 
-Run order on the robot NUC (one terminal each):
-  1. igris_c controller / bridge (DDS lowstate, lowcmd, handcmd, control-mode service) - human-operated.
-  2. this producer:  python -m igris_c_teleop --dds_namespace <robot namespace> [--measure_fps]
-     then put the headset in Active so the skeleton streams ("VR skeleton connected" in the log).
-  3. ros2 run igris_c_inference_public igris_c_inference_node --config <policy>/params.yaml
-     The node needs 46 frames within 5 s of start, so step 2 must be streaming first.
-     Nothing is published while the skeleton is absent; the inference node holds its last reference.
+DDS outputs
+  teleop/retarget_frame carries the reference pose and active state. The
+    default format is v2 for inference and v1 for the existing Isaac Sim
+    receiver. Set --retarget_dds_version to select a format explicitly.
+  handcmd carries the finger targets directly to the robot.
+  cmd_vel carries the thumbstick walking commands. --no_walk_dds disables it.
+  service/control_mode/request carries controller button requests.
+  gmr/refstate is an optional pose for the headset overlay (--ref_dds_topic).
+  vr/controller relays controller state and recording toggles to recorders.
+  teleop/motion_feedback sends convergence and arm-hold state to the headset
+    through vr-link-stream.
 
-Controller buttons (rising edge, once per press, while the skeleton is connected):
-  right B -> low-level joint control (redundant: the inference node enters it itself),
-  right thumbstick click -> joint position hold (stop), left thumbstick click -> preset HOME.
-  Right A is consumed by the headset. While the headset is Paused it re-sends a frozen snapshot,
-  so buttons are only detectable while Active. ``--no_mode_events`` disables all three.
-Thumbsticks (walk velocity, while Active): left forward/back -> vx, left left/right -> vy, right
-  left/right -> yaw rate, as on the robot's gamepad (uplink/walk.py). cmd_vel streams at the producer
-  rate only while a stick is outside its deadzone; after the last such sample (release, pause, skeleton
-  loss, exit) 5 stop samples go out, then nothing, so idle sticks leave the robot's single walk lane to
-  the phone app or the gamepad (the robot's controller also zeroes it after 500 ms without a sample).
-  ``--walk_stream_idle`` streams zeros for the whole Active time as before.
+Live startup
+  1. Start the robot controller and DDS bridge.
+  2. Run the full session from the teleop repository.
+     pixi run --locked teleop -- --dds_namespace <namespace> --dds_domain_id <domain> --target robot
+  3. Start inference from the inference repository.
+     pixi run --locked run --config <profile>/params.yaml
+  4. Put the headset in Active and look for "VR skeleton connected".
+  Match the DDS namespace and domain across the producer, inference, and robot.
+  The local MuJoCo viewer displays the published pose and GMR targets when a
+  display is available. Use --no_viewer to disable it.
 
-DDS outputs are ON by default (``--no_dds`` for a ROS-only session, e.g. with ``--replay_vrs1``;
-not with ``--target isaac``, whose reference travels on DDS).
-They move the robot and change its control mode: ROBROS hardware approval and the verification
-plan in README.md apply before running against the robot. The controller relay on
-``vr/controller`` is state for recorders only (no robot command); the contract and the
-publisher class belong to vr_link (``vr_link.messages.teleop_dds``, ``vr_link.network.dds.teleop``),
-this producer merely hosts the publisher and counts headset (re)connections for ``session_id``.
+Controller inputs
+  Right B requests low-level joint control. Right thumbstick click requests
+  joint position hold. Left thumbstick click requests the HOME preset. Each
+  request is sent once per press. --no_mode_events disables these requests.
+  Right A controls Start, Pause, and Resume on the headset.
+
+  While Active, the left stick maps to forward and lateral velocity and the
+  right stick maps to yaw rate. By default, cmd_vel streams while a stick is
+  deflected, then sends five zero samples on release, pause, disconnect, or
+  exit. The idle stream is silent so a phone app or gamepad can send commands.
+  --walk_stream_idle streams velocity throughout Active, including idle zeros.
+
+Reference-only playback
+  Use --reference_only with --replay_vrs1 to publish poses without hand,
+  walking, or mode commands. The replay task sets up a loopback namespace.
+     pixi run --locked replay -- path/to/recording.vrs1
 """
 
 from __future__ import annotations
@@ -104,8 +90,7 @@ from ..dds import (
 )
 from ..retarget.hands import FINGER_SOURCES, MOTOR_IDS, HandTargets
 from ..retarget.neck import NeckOverride, head_relative_neck_angles
-from ..retarget.retarget_frame import FREE_JOINT_QPOS_SIZE, RetargetFramePayloadBuilder, to_ros_payload
-from ..ros.publisher import DEFAULT_ACTIVE_TOPIC, DEFAULT_NODE_NAME, DEFAULT_ROS_DOMAIN_ID, DEFAULT_ROS_TOPIC, RetargetFrameRosPublisher
+from ..retarget.retarget_frame import FREE_JOINT_QPOS_SIZE, RetargetFramePayloadBuilder
 from ..shaping.anchor import OperatorFrameAnchor
 from ..shaping.arm_hold import SIDES, ArmHold
 from ..shaping.converge import (
@@ -126,7 +111,7 @@ from ..uplink.walk import (
     WalkStream,
 )
 from ..uplink.vrs1_source import DEFAULT_POSE_PORT, Vrs1FileSource, build_human_data, open_live_device, skeleton_complete
-from .targets import DEFAULT_TARGET, TARGETS, reference_over_dds
+from .targets import DEFAULT_TARGET, TARGETS
 from .viewer import DEFAULT_VIEWER_FPS, ReferenceViewer
 
 logger = logging.getLogger("igris_c_teleop")
@@ -142,9 +127,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--target",
         choices=TARGETS,
         default=DEFAULT_TARGET,
-        help="What this session drives; it selects the motion-reference transport. isaac: CycloneDDS retarget frame "
-        "(--retarget_dds_topic), no ROS 2 publisher. Every other target: ROS 2 (--ros_topic), as the robot's "
-        "inference node reads it. `pixi run teleop` forwards its own --target.",
+        help="Robot or simulator target. Isaac defaults to the v1 reference format.",
     )
     vr = parser.add_argument_group("VRS1 input")
     vr.add_argument("--pose_host", type=str, default="0.0.0.0", help="Interface the VRS1 listener binds to.")
@@ -178,23 +161,17 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "one source; none: no hand command.",
     )
 
-    ros = parser.add_argument_group("ROS 2 output (motion reference; every target but isaac)")
-    ros.add_argument("--ros_domain_id", type=int, default=DEFAULT_ROS_DOMAIN_ID, help="Must match the inference command.yaml domain_id.")
-    ros.add_argument("--ros_topic", type=str, default=DEFAULT_ROS_TOPIC)
-    ros.add_argument("--ros_active_topic", type=str, default=DEFAULT_ACTIVE_TOPIC)
-    ros.add_argument("--ros_node_name", type=str, default=DEFAULT_NODE_NAME)
-
-    dds = parser.add_argument_group("igris_c_sdk DDS output (hand command, control mode; motion reference on --target isaac)")
+    dds = parser.add_argument_group("SDK DDS")
     dds.add_argument(
-        "--no_dds", action="store_true",
-        help="Publish the ROS frame only; no HandCmd, no control-mode requests. Not available with --target isaac.",
+        "--reference_only", action="store_true",
+        help="Publish only the motion reference. Disable hand and walking commands, mode requests, and other outputs.",
     )
     dds.add_argument("--dds_domain_id", type=int, default=0)
     dds.add_argument(
         "--dds_namespace",
         type=str,
         default=None,
-        help="Robot-unit namespace (igris_c configs/robot/*.yaml). Required unless --no_dds: a wrong value fails silently.",
+        help="Robot or simulator namespace. Match the inference profile.",
     )
     dds.add_argument(
         "--dds_interface",
@@ -207,12 +184,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     dds.add_argument("--control_mode_timeout_ms", type=int, default=3000, help="Service timeout per control-mode request.")
     dds.add_argument("--no_mode_events", action="store_true", help="Ignore controller buttons (no control-mode requests).")
     dds.add_argument(
+        "--retarget_dds_version", type=int, choices=(1, 2),
+        help="Reference format. Defaults to v1 for existing Isaac receivers and v2 for the inference node.",
+    )
+    dds.add_argument(
         "--retarget_dds_topic",
-        type=str,
         default=DEFAULT_RETARGET_TOPIC,
-        metavar="TOPIC",
-        help=f"--target isaac: bare Joy_ topic carrying the whole-body retarget frame and active state "
-        f"(default {DEFAULT_RETARGET_TOPIC}). Unused on every other target.",
+        help=f"Bare reference topic (default: {DEFAULT_RETARGET_TOPIC}).",
     )
     dds.add_argument(
         "--ref_dds_topic",
@@ -310,7 +288,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
     parser.add_argument("--measure_fps", action="store_true", help="Print solve rate, IK time and output counters every 2 s.")
     parser.add_argument("--log_level", type=str, default="INFO")
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if args.retarget_dds_version is None:
+        args.retarget_dds_version = 1 if args.target == "isaac" else 2
+    return args
 
 
 def _build_reference_frame(
@@ -337,16 +318,12 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=args.log_level.upper(), format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     if args.target_fps <= 0.0:
         raise SystemExit("--target_fps must be positive.")
-    # One reference transport per session, fixed by the target: CycloneDDS for isaac, ROS 2 otherwise.
-    dds_reference = reference_over_dds(args.target)
-    if dds_reference and args.no_dds:
-        raise SystemExit(f"--target {args.target} publishes the motion reference over CycloneDDS: it cannot run with --no_dds.")
-    if dds_reference and not args.retarget_dds_topic:
+    if not args.retarget_dds_topic.strip():
         raise SystemExit("--retarget_dds_topic must not be empty.")
-    if not args.no_dds and not args.dds_namespace:
-        raise SystemExit("--dds_namespace is required (robot-unit namespace); pass --no_dds for a ROS-only session.")
-    if not args.no_dds and args.finger_source == "none":
-        raise SystemExit("DDS hand output needs a finger source other than 'none' (or pass --no_dds).")
+    if not args.dds_namespace:
+        raise SystemExit("--dds_namespace is required.")
+    if not args.reference_only and args.finger_source == "none":
+        raise SystemExit("DDS hand output needs a finger source other than 'none' (or pass --reference_only).")
     if not args.no_viewer and not args.viewer_fps > 0.0:
         raise SystemExit("--viewer_fps must be positive.")
     velocity_lpf_hz = args.velocity_lpf_hz if args.velocity_lpf_hz > 0.0 else None
@@ -403,7 +380,7 @@ def main(argv: list[str] | None = None) -> int:
         max_rate=args.converge_max_rad_s,
         hand_rate=args.converge_hand_rate,
         lowstate_max_age_s=args.lowstate_max_age,
-        enabled=not args.no_converge and not args.no_dds,
+        enabled=not args.no_converge and not args.reference_only,
         in_step=not args.converge_per_joint,
         model=None if args.no_converge_root else gmr.model,
         ramp_indices=converge_qpos_indices(gmr.model, args.converge_joints),
@@ -423,7 +400,7 @@ def main(argv: list[str] | None = None) -> int:
         "on" if arm_hold.enabled else "off",
         args.arm_hold_release_s,
         args.arm_hold_release_rad_s,
-        "on" if converge.enabled else ("off (--no_converge)" if args.no_converge else "off (needs DDS LowState; --no_dds)"),
+        "on" if converge.enabled else ("off (--no_converge)" if args.no_converge else "off (needs DDS LowState; --reference_only)"),
         args.converge_joints,
         converge.ramp_indices.size,
         converge.hinge_indices.size,
@@ -437,7 +414,7 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     # Init order: viewer (unless --no_viewer) -> DDS channel -> service client (before any other reader) -> hand publisher ->
-    # ref publisher -> feedback publisher -> LowState / RobotState readers -> ROS.
+    # ref publisher -> feedback publisher -> LowState / RobotState readers.
     viewer: ReferenceViewer | None = None
     channel: DdsChannel | None = None
     control: ControlModeClient | None = None
@@ -449,7 +426,6 @@ def main(argv: list[str] | None = None) -> int:
     feedback_dds: MotionFeedbackPublisher | None = None
     lowstate_dds: LowStateSubscriber | None = None
     mode_dds: RobotModeSubscriber | None = None
-    ros: RetargetFrameRosPublisher | None = None
     device = None
     stop = False
 
@@ -469,16 +445,22 @@ def main(argv: list[str] | None = None) -> int:
                     "window open during a session; closing it stalls this loop once for tens of ms.",
                     args.viewer_fps,
                 )
-        if not args.no_dds:
-            try:
-                channel = DdsChannel.create(
-                    domain_id=args.dds_domain_id,
-                    namespace=args.dds_namespace,
-                    topic_naming=args.dds_topic_naming,
-                    interface=args.dds_interface or "",
-                )
-            except ValueError as exc:
-                raise SystemExit(f"--dds_*: {exc}") from exc
+        try:
+            channel = DdsChannel.create(
+                domain_id=args.dds_domain_id,
+                namespace=args.dds_namespace,
+                topic_naming=args.dds_topic_naming,
+                interface=args.dds_interface or "",
+            )
+        except ValueError as exc:
+            raise SystemExit(f"--dds_*: {exc}") from exc
+        retarget_dds = RetargetFrameDdsPublisher(
+            channel, args.retarget_dds_topic, version=args.retarget_dds_version
+        )
+        retarget_dds.publish_active(False, stamp=time.time())
+        logger.info("Motion reference v%d on %s", args.retarget_dds_version, retarget_dds.resolved_topic)
+
+        if not args.reference_only:
             if events.enabled:
                 control = ControlModeClient(channel, timeout_ms=args.control_mode_timeout_ms)
             hand_dds = HandCmdDdsPublisher(channel, args.hand_dds_topic)
@@ -511,14 +493,6 @@ def main(argv: list[str] | None = None) -> int:
                     walk.max_yaw_rate,
                     walk.deadzone,
                 )
-            if dds_reference:
-                retarget_dds = RetargetFrameDdsPublisher(channel, args.retarget_dds_topic)
-                retarget_dds.publish_active(False, stamp=time.time())
-                logger.info(
-                    "RetargetFrame DDS (whole-body reference + active, Joy_ type) on %s at %.0f Hz",
-                    retarget_dds.resolved_topic,
-                    args.target_fps,
-                )
             if args.ref_dds_topic:
                 ref_dds = RefStateDdsPublisher(channel, args.ref_dds_topic)
                 logger.info(
@@ -545,22 +519,6 @@ def main(argv: list[str] | None = None) -> int:
                 lowstate_dds = LowStateSubscriber(channel, args.lowstate_dds_topic)
                 mode_dds = RobotModeSubscriber(channel, args.robotstate_dds_topic)
                 logger.info("Convergence ramp triggers: VRS1 teleop_state RESUMING, robot modes %s on %s", sorted(converge.low_level_modes), mode_dds.resolved_topic)
-        else:
-            logger.info(
-                "DDS disabled (--no_dds): ROS frame only; hand command, controller buttons, RefState, the controller relay, "
-                "the motion feedback and the convergence ramp (needs LowState) are off."
-            )
-
-        if not dds_reference:
-            ros = RetargetFrameRosPublisher(
-                domain_id=args.ros_domain_id, topic=args.ros_topic, active_topic=args.ros_active_topic, node_name=args.ros_node_name
-            )
-            logger.info("ROS 2 publisher %s on %s (domain %d, RELIABLE depth 1)", args.ros_node_name, args.ros_topic, args.ros_domain_id)
-            ros.publish_active(False)
-            logger.info("VR active state on %s (Bool, initial false, TRANSIENT_LOCAL depth 1)", args.ros_active_topic)
-        else:
-            logger.info("ROS 2 publisher not opened (--target %s): the motion reference goes out on CycloneDDS only.", args.target)
-
         if args.replay_vrs1 is not None:
             device = Vrs1FileSource(args.replay_vrs1)
             logger.info("Replaying %d VRS1 records from %s", len(device), args.replay_vrs1)
@@ -575,7 +533,7 @@ def main(argv: list[str] | None = None) -> int:
         rate = RateLimiter(frequency=args.target_fps, warn=False)
         was_connected = False
         sessions = ConnectionSessions()
-        last_ros_error_log = 0.0
+        last_reference_error_log = 0.0
         last_dds_error_log = 0.0
         window_start = time.monotonic()
         window_count = 0
@@ -606,21 +564,11 @@ def main(argv: list[str] | None = None) -> int:
 
             active = connected and state.teleop_state == TeleopState.ACTIVE
             if active != last_active:
-                # The edge is delivered once every open transport took it. A failed publish leaves
-                # last_active unchanged, so the same edge is published again on the next tick.
-                delivered = True
-                if retarget_dds is not None:
-                    try:
-                        retarget_dds.publish_active(active, stamp=time.time())
-                    except Exception as exc:
-                        delivered = False
-                        logger.warning("DDS active state publish failed: %s", exc)
-                if ros is not None:
-                    try:
-                        ros.publish_active(active)
-                    except Exception as exc:
-                        delivered = False
-                        logger.warning("ROS active state publish failed: %s", exc)
+                try:
+                    delivered = retarget_dds.publish_active(active, stamp=time.time()) is not False
+                except Exception as exc:
+                    delivered = False
+                    logger.warning("DDS active state publish failed: %s", exc)
                 if delivered:
                     last_active = active
                     logger.info("VR active state %s", active)
@@ -628,7 +576,7 @@ def main(argv: list[str] | None = None) -> int:
             for event in events.update(connected, state):
                 if control is not None:
                     control.request(event)
-                logger.warning("controller event: %s%s", event, "" if control is not None else " (not sent: DDS off)")
+                logger.warning("controller event: %s%s", event, "" if control is not None else " (mode requests disabled)")
 
             if walk_dds is not None:
                 # Stream only while a stick is deflected, then a stop burst (release, pause, skeleton lost):
@@ -669,7 +617,7 @@ def main(argv: list[str] | None = None) -> int:
             now = time.time()
             # The headset sends at its own frame rate, below the loop rate: most ticks poll the record of the previous
             # tick again. Only a new record is retargeted, shaped and published as a reference frame (its velocities
-            # are differenced on the headset clock); the DDS outputs keep the loop rate on every tick.
+            # are differenced on the headset clock). Hand and walking commands keep the loop rate.
             tick = timeline.update(getattr(state, "source_timestamp_ns", 0))
             fresh = tick.fresh or status is None
             if connected_edge:
@@ -768,29 +716,13 @@ def main(argv: list[str] | None = None) -> int:
                         last_dds_error_log = now
 
             if fresh and status.publish:
-                # One frame per new headset record, built once for both transports. A build failure is
-                # logged and skipped like a publish failure, so the session keeps running.
-                frame: dict | None = None
                 try:
                     frame = _build_reference_frame(builder, qpos, now, status, tick, frame_session_id)
+                    retarget_dds.publish(frame, active=active, stamp=now)
                 except Exception as exc:
-                    if now - last_ros_error_log > 2.0:
-                        logger.warning("Reference frame build failed: %s", exc)
-                        last_ros_error_log = now
-                if frame is not None and retarget_dds is not None:
-                    try:
-                        retarget_dds.publish(frame, active=active, stamp=now)
-                    except Exception as exc:
-                        if now - last_dds_error_log > 2.0:
-                            logger.warning("RetargetFrame DDS publish failed: %s", exc)
-                            last_dds_error_log = now
-                if frame is not None and ros is not None:
-                    try:
-                        ros.publish(to_ros_payload(frame))
-                    except Exception as exc:
-                        if now - last_ros_error_log > 2.0:
-                            logger.warning("ROS frame publish failed: %s", exc)
-                            last_ros_error_log = now
+                    if now - last_reference_error_log > 2.0:
+                        logger.warning("DDS reference frame failed: %s", exc)
+                        last_reference_error_log = now
 
             if fresh and viewer is not None:
                 # After every output of the tick. Decimated, never raises; turns itself off on a closed window.
@@ -857,13 +789,11 @@ def main(argv: list[str] | None = None) -> int:
                             viewer_text = ", viewer off"
                     logger.info(
                         # solve = headset records retargeted (the headset's record rate); loop = poll / DDS rate.
-                        "solve %.1f Hz (loop %.1f Hz), IK %.1f ms avg, ROS frames %d (subscribers %d), DDS retarget %d, "
+                        "solve %.1f Hz (loop %.1f Hz), IK %.1f ms avg, DDS retarget %d, "
                         "neck %s%s%s%s%s",
                         window_count / elapsed,
                         window_ticks / elapsed,
                         1e3 * window_ik_seconds / max(1, window_count),
-                        0 if ros is None else ros.published,
-                        0 if ros is None else ros.subscription_count(),
                         0 if retarget_dds is None else retarget_dds.published,
                         neck_text,
                         hands_text,
@@ -878,7 +808,7 @@ def main(argv: list[str] | None = None) -> int:
             rate.sleep()
     finally:
         # Teardown: input -> service worker -> hand publisher -> walk stop + publisher -> ref publisher -> controller
-        # relay -> DDS channel -> ROS -> viewer (last: it waits for the render thread).
+        # relay -> DDS channel -> viewer (last: it waits for the render thread).
         if device is not None:
             device.close()
         events.enabled = False
@@ -913,14 +843,6 @@ def main(argv: list[str] | None = None) -> int:
             mode_dds.close()
         if channel is not None:
             channel.release()
-        if ros is not None:
-            published = ros.published
-            try:
-                ros.publish_active(False)
-            except Exception as exc:
-                logger.warning("ROS active state shutdown publish failed: %s", exc)
-            ros.close()
-            logger.info("Stopped after %d published ROS frames.", published)
         if viewer is not None:
             viewer.close()
     return 0
