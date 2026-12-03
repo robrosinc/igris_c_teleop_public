@@ -1,4 +1,4 @@
-"""Thumbsticks -> walk velocity (``cmd_vel``) for the robot's Low Level Walkmode.
+"""Thumbsticks -> walk velocity (``cmd_vel``) and HWC standing height.
 
 Same layout and numbers as the robot's gamepad node (igris_c ``igris_c_joystick/src/joystick_publisher_node.cpp``,
 2026-11-04): left stick forward/back walks forward/backward (``vx``), left stick left/right steps
@@ -25,6 +25,8 @@ from dataclasses import dataclass
 import math
 
 from vr_link.types import VRInputState
+
+from .pelvis_height import DEFAULT_FULL_DEFLECTION, DEFAULT_HEIGHT_RATE, DEFAULT_INITIAL_HEIGHT, ThumbstickHeight
 
 DEFAULT_MAX_LINEAR = 0.5    # m/s at full left-stick deflection (gamepad kMaxLinear)
 DEFAULT_MAX_YAW_RATE = 0.8  # rad/s at full right-stick deflection (gamepad kMaxAngular)
@@ -74,7 +76,7 @@ def scalar_deadzone(value: float, deadzone: float) -> float:
 
 
 class ThumbstickWalk:
-    """VRS1 thumbsticks -> ``WalkVelocity``; ``WALK_STOP`` whenever the headset is not Active."""
+    """Map the VRS1 sticks to walk velocity and standing height targets."""
 
     def __init__(
         self,
@@ -84,6 +86,9 @@ class ThumbstickWalk:
         deadzone: float = DEFAULT_DEADZONE,
         invert_lateral: bool = False,
         invert_yaw: bool = False,
+        height_rate: float = DEFAULT_HEIGHT_RATE,
+        height_full_deflection: float = DEFAULT_FULL_DEFLECTION,
+        height_initial: float = DEFAULT_INITIAL_HEIGHT,
     ) -> None:
         if not (max_linear >= 0.0 and max_yaw_rate >= 0.0):
             raise ValueError("walk maxima must be non-negative")
@@ -94,6 +99,9 @@ class ThumbstickWalk:
         self.deadzone = float(deadzone)
         self.lateral_sign = 1.0 if invert_lateral else -1.0  # left stick +x (right) -> step right -> negative vy
         self.yaw_sign = 1.0 if invert_yaw else -1.0           # right stick +x (right) -> clockwise -> negative yaw rate
+        self._height_jog = ThumbstickHeight(
+            rate=height_rate, full_deflection=height_full_deflection, initial_height=height_initial,
+        )
 
     def command(self, state: VRInputState, active: bool) -> WalkVelocity:
         if not active:
@@ -105,6 +113,16 @@ class ThumbstickWalk:
             vy=self.lateral_sign * self.max_linear * left_x,
             yaw_rate=self.yaw_sign * self.max_yaw_rate * right_x,
         )
+
+    def commands(
+        self, state: VRInputState, active: bool, *, connected: bool,
+    ) -> tuple[WalkVelocity, float | None]:
+        """Return the walk command and any fresh height target from this sample."""
+        velocity = self.command(state, active) if connected else WALK_STOP
+        height = self._height_jog.step(
+            state, active and connected, walking_requested=not velocity.is_zero, walk_deadzone=self.deadzone,
+        )
+        return velocity, height
 
 
 class WalkStream:

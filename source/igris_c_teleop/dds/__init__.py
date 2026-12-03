@@ -11,6 +11,7 @@ from .channel import BODY_JOINT_COUNT, NO_DDS_HINT, TOPIC_NAMINGS, DdsChannel, c
 from .cmd_vel import CMD_VEL_FRAME_ID, DEFAULT_CMD_VEL_TOPIC, CmdVelDdsPublisher
 from .control_mode import CONTROL_MODE_REQUEST_TOPIC, SIM_RESET_REQUEST_TOPIC, ControlModeClient
 from .hand_cmd import DEFAULT_HAND_TOPIC, HandCmdDdsPublisher
+from .pelvis_height import DEFAULT_PELVIS_HEIGHT_TOPIC, PelvisHeightDdsPublisher
 from .ref_state import DEFAULT_REF_TOPIC, REF_JOINT_COUNT, RefStateDdsPublisher
 from .retarget_frame import (
     DEFAULT_RETARGET_TOPIC,
@@ -33,6 +34,7 @@ __all__ = [
     "DEFAULT_CMD_VEL_TOPIC",
     "DEFAULT_HAND_TOPIC",
     "DEFAULT_LOWSTATE_TOPIC",
+    "DEFAULT_PELVIS_HEIGHT_TOPIC",
     "DEFAULT_RETARGET_TOPIC",
     "DEFAULT_REF_TOPIC",
     "DEFAULT_ROBOTSTATE_TOPIC",
@@ -51,6 +53,7 @@ __all__ = [
     "DdsChannel",
     "HandCmdDdsPublisher",
     "LowStateSubscriber",
+    "PelvisHeightDdsPublisher",
     "RefStateDdsPublisher",
     "RetargetFrameDdsPublisher",
     "RobotModeSubscriber",

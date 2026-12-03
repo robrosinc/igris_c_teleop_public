@@ -128,13 +128,22 @@ Controller input is read only while the headset is Active. Right A belongs to th
 | Left thumbstick click | control mode: motion preset HOME |
 | Left thumbstick | walk forward / backward, step left / right |
 | Right thumbstick left / right | turn left / right |
+| Right thumbstick fully up / down | raise / lower the pelvis while HWC is stationary |
 | Left X | start / stop a recording (the headset's record toggle; needs `--record`) |
 
 The thumbsticks publish a walk velocity (`cmd_vel`, up to 0.5 m/s and 0.8 rad/s) only while a
 stick is pushed; on release five zero commands follow, then nothing. The phone app or the robot
 gamepad can therefore walk the robot while the sticks are idle, but do not drive from two of them
-at once. The robot uses it in walk mode and ignores it in low-level joint control. `--no_walk_dds`
-disables it.
+at once. The robot uses it in walk mode and ignores it in low-level joint control.
+`--no_walk_dds` disables both walking and pelvis-height publishing.
+
+While HWC is standing, a full vertical push on the right stick changes the
+absolute `<namespace>/pelvis_height` target at 0.20 m/s. By default the gesture
+requires `|Y| >= 0.95` and keeps X inside the existing yaw deadzone
+(`|X| <= 0.10` by default). Releasing the stick keeps the target.
+The producer starts from `--pelvis_height_initial` (0.90 m by default)
+and keeps the selected target across walk requests. HWC applies the
+height limits.
 
 ## Recording
 

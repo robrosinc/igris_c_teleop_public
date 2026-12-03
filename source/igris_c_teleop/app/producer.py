@@ -17,7 +17,9 @@ DDS outputs
     default format is v2 for inference and v1 for the existing Isaac Sim
     receiver. Set --retarget_dds_version to select a format explicitly.
   handcmd carries the finger targets directly to the robot.
-  cmd_vel carries the thumbstick walking commands. --no_walk_dds disables it.
+  cmd_vel carries the thumbstick walking commands.
+  pelvis_height carries the absolute HWC standing target from the right stick.
+  --no_walk_dds disables both thumbstick command topics.
   service/control_mode/request carries controller button requests.
   gmr/refstate is an optional pose for the headset overlay (--ref_dds_topic).
   vr/controller relays controller state and recording toggles to recorders.
@@ -75,6 +77,7 @@ from ..dds import (
     DEFAULT_CMD_VEL_TOPIC,
     DEFAULT_HAND_TOPIC,
     DEFAULT_LOWSTATE_TOPIC,
+    DEFAULT_PELVIS_HEIGHT_TOPIC,
     DEFAULT_REF_TOPIC,
     DEFAULT_RETARGET_TOPIC,
     DEFAULT_ROBOTSTATE_TOPIC,
@@ -84,6 +87,7 @@ from ..dds import (
     DdsChannel,
     HandCmdDdsPublisher,
     LowStateSubscriber,
+    PelvisHeightDdsPublisher,
     RefStateDdsPublisher,
     RetargetFrameDdsPublisher,
     RobotModeSubscriber,
@@ -101,6 +105,11 @@ from ..shaping.converge import (
     low_level_modes_from_sdk,
 )
 from ..uplink.controller import ConnectionSessions, ControllerEvents
+from ..uplink.pelvis_height import (
+    DEFAULT_FULL_DEFLECTION,
+    DEFAULT_HEIGHT_RATE,
+    DEFAULT_INITIAL_HEIGHT,
+)
 from ..uplink.source_timing import SourceTick, SourceTimeline
 from ..uplink.walk import (
     DEFAULT_DEADZONE,
@@ -222,7 +231,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     dds.add_argument("--no_motion_feedback_dds", action="store_true", help="Do not publish the motion feedback on DDS.")
 
     walk = parser.add_argument_group("walk velocity (cmd_vel from the thumbsticks, robot walk mode)")
-    walk.add_argument("--no_walk_dds", action="store_true", help="Do not publish cmd_vel (thumbsticks ignored).")
+    walk.add_argument("--no_walk_dds", action="store_true", help="Disable both cmd_vel and pelvis height publishing.")
     walk.add_argument("--cmd_vel_dds_topic", type=str, default=DEFAULT_CMD_VEL_TOPIC, help="Bare TwistStamped topic (resolved under the namespace).")
     walk.add_argument("--walk_max_linear", type=float, default=DEFAULT_MAX_LINEAR, help="Walk speed (vx, vy) at full left-stick deflection (m/s); gamepad kMaxLinear.")
     walk.add_argument("--walk_max_yaw_rate", type=float, default=DEFAULT_MAX_YAW_RATE, help="Turn rate at full right-stick deflection (rad/s); gamepad kMaxAngular.")
@@ -235,6 +244,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Stream cmd_vel for the whole Active time, zeros included (behaviour before 2026-12-01). Idle zeros "
         "overwrite the phone app or gamepad walk command on the robot.",
     )
+
+    height = parser.add_argument_group("standing pelvis height (right thumbstick)")
+    height.add_argument("--pelvis_height_dds_topic", default=DEFAULT_PELVIS_HEIGHT_TOPIC, help="Bare DDS topic for absolute HWC pelvis height in meters.")
+    height.add_argument("--pelvis_height_max_rate", type=float, default=DEFAULT_HEIGHT_RATE, help="Height target jog speed at full deflection (m/s).")
+    height.add_argument("--pelvis_height_full_deflection", type=float, default=DEFAULT_FULL_DEFLECTION, help="Minimum absolute right-stick Y for a height jog.")
+    height.add_argument("--pelvis_height_initial", type=float, default=DEFAULT_INITIAL_HEIGHT, help="Initial standing pelvis target (m).")
 
     converge = parser.add_argument_group("convergence ramp (reference starts at the robot's measured pose)")
     converge.add_argument("--no_converge", action="store_true", help="Disable the ramp: the reference jumps to the operator as before.")
@@ -326,6 +341,7 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit("DDS hand output needs a finger source other than 'none' (or pass --reference_only).")
     if not args.no_viewer and not args.viewer_fps > 0.0:
         raise SystemExit("--viewer_fps must be positive.")
+
     velocity_lpf_hz = args.velocity_lpf_hz if args.velocity_lpf_hz > 0.0 else None
 
     from general_motion_retargeting import GeneralMotionRetargeting
@@ -364,10 +380,13 @@ def main(argv: list[str] | None = None) -> int:
             deadzone=args.walk_deadzone,
             invert_lateral=args.walk_invert_lateral,
             invert_yaw=args.walk_invert_yaw,
+            height_rate=args.pelvis_height_max_rate,
+            height_full_deflection=args.pelvis_height_full_deflection,
+            height_initial=args.pelvis_height_initial,
         )
         walk_stream = WalkStream(stream_idle=args.walk_stream_idle)
     except ValueError as exc:
-        raise SystemExit(f"--walk_*: {exc}") from exc
+        raise SystemExit(f"Invalid thumbstick settings. {exc}") from exc
     arm_hold = ArmHold(
         gmr.model,
         enabled=args.arm_hold == "on",
@@ -420,6 +439,7 @@ def main(argv: list[str] | None = None) -> int:
     control: ControlModeClient | None = None
     hand_dds: HandCmdDdsPublisher | None = None
     walk_dds: CmdVelDdsPublisher | None = None
+    height_dds: PelvisHeightDdsPublisher | None = None
     retarget_dds: RetargetFrameDdsPublisher | None = None
     ref_dds: RefStateDdsPublisher | None = None
     controller_dds: ControllerStatePublisher | None = None
@@ -496,6 +516,8 @@ def main(argv: list[str] | None = None) -> int:
                     walk.max_yaw_rate,
                     walk.deadzone,
                 )
+                height_dds = PelvisHeightDdsPublisher(channel, args.pelvis_height_dds_topic)
+                logger.info("HWC pelvis height target on %s", height_dds.resolved_topic)
             if args.ref_dds_topic:
                 ref_dds = RefStateDdsPublisher(channel, args.ref_dds_topic)
                 logger.info(
@@ -581,10 +603,10 @@ def main(argv: list[str] | None = None) -> int:
                     control.request(event)
                 logger.warning("controller event: %s%s", event, "" if control is not None else " (mode requests disabled)")
 
-            if walk_dds is not None:
+            if walk_dds is not None and height_dds is not None:
                 # Stream only while a stick is deflected, then a stop burst (release, pause, skeleton lost):
                 # the robot has one walk buffer for every source, so idle zeros would override the phone app.
-                walk_command = walk.command(state, active) if connected else WALK_STOP
+                walk_command, height_target = walk.commands(state, active, connected=connected)
                 walk_sample = walk_stream.step(walk_command, active)
                 if walk_sample is not None:
                     try:
@@ -592,6 +614,14 @@ def main(argv: list[str] | None = None) -> int:
                     except Exception as exc:
                         if time.time() - last_dds_error_log > 2.0:
                             logger.warning("cmd_vel DDS publish failed: %s", exc)
+                            last_dds_error_log = time.time()
+
+                if height_target is not None:
+                    try:
+                        height_dds.publish(height_target, time.time_ns())
+                    except Exception as exc:
+                        if time.time() - last_dds_error_log > 2.0:
+                            logger.warning("Pelvis height DDS publish failed: %s", exc)
                             last_dds_error_log = time.time()
 
             if not connected:
@@ -828,6 +858,8 @@ def main(argv: list[str] | None = None) -> int:
                     logger.warning("cmd_vel stop publish failed: %s", exc)
                     break
             walk_dds.close()
+        if height_dds is not None:
+            height_dds.close()
         if retarget_dds is not None:
             try:
                 retarget_dds.publish_active(False, stamp=time.time())
