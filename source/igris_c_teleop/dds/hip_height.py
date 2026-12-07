@@ -1,4 +1,4 @@
-"""HWC absolute pelvis-height commands over SDK DDS."""
+"""HWC absolute hip-height commands over SDK DDS."""
 
 from __future__ import annotations
 
@@ -10,14 +10,14 @@ from .channel import DdsChannel, sdk_type
 
 logger = logging.getLogger("igris_c_teleop.dds")
 
-DEFAULT_PELVIS_HEIGHT_TOPIC = "pelvis_height"
-PELVIS_HEIGHT_TAG = "igris_c.pelvis_height.v1"
+DEFAULT_HIP_HEIGHT_TOPIC = "hip_height"
+HIP_HEIGHT_TAG = "igris_c.hip_height.v1"
 
 
-class PelvisHeightDdsPublisher:
-    """Publish absolute pelvis height targets in meters."""
+class HipHeightDdsPublisher:
+    """Publish absolute hip height targets in meters."""
 
-    def __init__(self, channel: DdsChannel, topic: str = DEFAULT_PELVIS_HEIGHT_TOPIC) -> None:
+    def __init__(self, channel: DdsChannel, topic: str = DEFAULT_HIP_HEIGHT_TOPIC) -> None:
         sdk = channel.sdk
         self._joy_type = sdk_type(sdk, "Joy")
         self._header_type = sdk_type(sdk, "Header")
@@ -37,7 +37,7 @@ class PelvisHeightDdsPublisher:
         when.nanosec(nanosec)
         header = self._header_type()
         header.stamp(when)
-        header.frame_id(PELVIS_HEIGHT_TAG)
+        header.frame_id(HIP_HEIGHT_TAG)
         message = self._joy_type()
         message.header(header)
         message.axes([float(height)])
@@ -49,4 +49,4 @@ class PelvisHeightDdsPublisher:
         try:
             self._publisher.stop()
         except Exception as exc:
-            logger.warning("Pelvis height DDS stop failed: %s", exc)
+            logger.warning("Hip height DDS stop failed: %s", exc)

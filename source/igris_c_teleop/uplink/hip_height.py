@@ -1,4 +1,4 @@
-"""Right thumbstick -> an absolute HWC pelvis height target in meters."""
+"""Right thumbstick -> an absolute HWC hip height target in meters."""
 
 from __future__ import annotations
 
@@ -11,7 +11,9 @@ from .source_timing import SourceTimeline
 
 DEFAULT_HEIGHT_RATE = 0.20        # m/s while the stick is held at full vertical deflection
 DEFAULT_FULL_DEFLECTION = 0.95    # normalized Y threshold
-DEFAULT_INITIAL_HEIGHT = 0.90     # m, nominal HWC standing height
+MIN_HIP_HEIGHT = 0.36  # m above the sole plane
+MAX_HIP_HEIGHT = 0.76
+DEFAULT_INITIAL_HEIGHT = MAX_HIP_HEIGHT
 MAX_SAMPLE_GAP_S = 0.15
 
 
@@ -29,8 +31,8 @@ class ThumbstickHeight:
             raise ValueError("height rate must be finite and positive")
         if not 0.0 < full_deflection <= 1.0:
             raise ValueError("full deflection must be in (0, 1]")
-        if not math.isfinite(initial_height) or initial_height <= 0.0:
-            raise ValueError("initial height must be finite and positive")
+        if not MIN_HIP_HEIGHT <= initial_height <= MAX_HIP_HEIGHT:
+            raise ValueError(f"initial hip height must be in [{MIN_HIP_HEIGHT}, {MAX_HIP_HEIGHT}] m")
         self.rate = rate
         self.full_deflection = full_deflection
         self._height = initial_height
@@ -76,5 +78,5 @@ class ThumbstickHeight:
         dt = stamp - previous_stamp
         if not 0.0 < dt <= MAX_SAMPLE_GAP_S:
             return None
-        self._height += self.rate * direction * dt
+        self._height = min(MAX_HIP_HEIGHT, max(MIN_HIP_HEIGHT, self._height + self.rate * direction * dt))
         return self._height

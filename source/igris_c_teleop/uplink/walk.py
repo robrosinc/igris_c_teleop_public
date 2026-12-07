@@ -26,7 +26,7 @@ import math
 
 from vr_link.types import VRInputState
 
-from .pelvis_height import DEFAULT_FULL_DEFLECTION, DEFAULT_HEIGHT_RATE, DEFAULT_INITIAL_HEIGHT, ThumbstickHeight
+from .hip_height import DEFAULT_FULL_DEFLECTION, DEFAULT_HEIGHT_RATE, DEFAULT_INITIAL_HEIGHT, ThumbstickHeight
 
 DEFAULT_MAX_LINEAR = 0.5    # m/s at full left-stick deflection (gamepad kMaxLinear)
 DEFAULT_MAX_YAW_RATE = 0.8  # rad/s at full right-stick deflection (gamepad kMaxAngular)
