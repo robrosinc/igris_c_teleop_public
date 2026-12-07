@@ -61,6 +61,39 @@ pixi run test             # unit and contract tests
 pixi run test-ros         # real rclpy round trip
 ```
 
+### Robot NUC: DDS on loopback
+
+On the robot NUC, bind CycloneDDS to the loopback interface `lo`: set
+`/robros/configs/cyclonedds/cyclonedds.xml` to the following, then restart IGRIS-C.
+
+```xml
+<CycloneDDS>
+    <Domain>
+        <General>
+            <Interfaces>
+                <NetworkInterface name="lo" autodetermine="false" />
+            </Interfaces>
+            <AllowMulticast>spdp</AllowMulticast>
+        </General>
+        <Discovery>
+            <ParticipantIndex>auto</ParticipantIndex>
+            <MaxAutoParticipantIndex>30</MaxAutoParticipantIndex>
+        </Discovery>
+        <Internal>
+            <SocketReceiveBufferSize max="64MiB"/>
+            <SocketSendBufferSize max="64MiB"/>
+        </Internal>
+    </Domain>
+</CycloneDDS>
+```
+
+Why: the robot bridge, the inference node and this producer all run on the robot NUC, but
+CycloneDDS bound to a wired or wireless interface still sends their traffic through that network
+card. A TOP Fatal error of the BE201 network card takes the interface down, `lowcmd` stops, and the
+robot stops after its 100 ms `lowcmd` timeout. On `lo`, DDS inside the NUC does not depend on the
+card. The headset link (TCP) still uses the card, and DDS clients outside the NUC can no longer
+reach the robot. Every DDS program on the NUC must then use this file (`CYCLONEDDS_URI`, see Run).
+
 ## Run
 
 Start the PC side first, then the headset. Neither program has a start-up deadline: this producer
@@ -70,8 +103,11 @@ reference frames arrive.
 1. Start the robot controller / bridge (DDS `lowstate`, `handcmd`, control-mode service).
 2. Start the teleop session.
    ```bash
+   export CYCLONEDDS_URI=file:///robros/configs/cyclonedds/cyclonedds.xml   # robot NUC: DDS on lo (see Setup)
    pixi run teleop -- --dds_namespace igris_c_<unit> --dds_domain_id <id> --ros_domain_id <id> --target robot
    ```
+   Without `CYCLONEDDS_URI` the session picks a network card, does not see the robot on `lo`, and
+   the headset never becomes Active. Set it in every new terminal (or in `~/.bashrc`).
    `teleop` runs the producer and `vr-link-stream` (camera and robot state back to the headset)
    as two supervised processes. `--target` names what the session drives: `robot`, `usb`,
    `mujoco`, `isaac` or `shm`. Extra arguments are passed to the producer.
@@ -86,7 +122,8 @@ reference frames arrive.
 3. Start the inference node. It subscribes to the reference frame on
    `/gmr/teleop/retarget_frame`, runs the policy and sends the joint command to the robot. It is
    a separate repository: see
-   [igris_c_inference_public](https://github.com/robrosinc/igris_c_inference_public).
+   [igris_c_inference_public](https://github.com/robrosinc/igris_c_inference_public). Export the
+   same `CYCLONEDDS_URI` in its terminal first: its `params.yaml` leaves the CycloneDDS XML empty.
 4. Put on the headset, start `vr_system` and put it in **Active**. Wait for
    `VR skeleton connected` in the log.
 
