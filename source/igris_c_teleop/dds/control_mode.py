@@ -62,7 +62,9 @@ class ControlModeClient:
         for event, (constant_name, preset_id) in mapping.items():
             value = getattr(sdk, constant_name, None)
             if value is None:
-                raise SystemExit(f"igris_c_sdk has no {constant_name!r} (needed for event {event!r}); binding version mismatch.")
+                raise SystemExit(
+                    f"igris_c_sdk has no {constant_name!r} (needed for event {event!r}); binding version mismatch."
+                )
             self._commands[event] = (value, preset_id)
         self.request_topic = channel.resolve(CONTROL_MODE_REQUEST_TOPIC)
         self.sim_reset_topic = channel.resolve(SIM_RESET_REQUEST_TOPIC)
@@ -171,7 +173,9 @@ class ControlModeClient:
             return
         if response.success():
             self.sim_resets_succeeded += 1
-            logger.warning("Simulator reset accepted: request_id=%s message=%r", response.request_id(), response.message())
+            logger.warning(
+                "Simulator reset accepted: request_id=%s message=%r", response.request_id(), response.message()
+            )
         else:
             # A refusal (the simulator's reason is in the message) or no answer within the timeout.
             self.sim_resets_failed += 1

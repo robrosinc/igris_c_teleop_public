@@ -29,7 +29,9 @@ class LowStateSubscriber:
     the robot's header stamp, so clock offsets between NUC and PC do not matter.
     """
 
-    def __init__(self, channel: DdsChannel, topic: str = DEFAULT_LOWSTATE_TOPIC, *, joint_count: int = BODY_JOINT_COUNT) -> None:
+    def __init__(
+        self, channel: DdsChannel, topic: str = DEFAULT_LOWSTATE_TOPIC, *, joint_count: int = BODY_JOINT_COUNT
+    ) -> None:
         sdk = channel.sdk
         self.topic = str(topic)
         self.resolved_topic = channel.resolve(self.topic)
@@ -48,11 +50,15 @@ class LowStateSubscriber:
         # SDK thread: copy out, never raise.
         try:
             joints = message.joint_state()
-            values = np.fromiter((joints[i].q() for i in range(self.joint_count)), dtype=np.float64, count=self.joint_count)
+            values = np.fromiter(
+                (joints[i].q() for i in range(self.joint_count)), dtype=np.float64, count=self.joint_count
+            )
         except Exception as exc:  # noqa: BLE001
             self.errors += 1
             if self.errors in (1, 10, 100) or self.errors % 1000 == 0:
-                logger.warning("LowState on %s: extractor failed (%d so far): %s", self.resolved_topic, self.errors, exc)
+                logger.warning(
+                    "LowState on %s: extractor failed (%d so far): %s", self.resolved_topic, self.errors, exc
+                )
             return
         with self._lock:
             self._latest = values
@@ -99,7 +105,9 @@ class RobotModeSubscriber:
         except Exception as exc:  # noqa: BLE001
             self.errors += 1
             if self.errors in (1, 10, 100) or self.errors % 1000 == 0:
-                logger.warning("RobotState on %s: extractor failed (%d so far): %s", self.resolved_topic, self.errors, exc)
+                logger.warning(
+                    "RobotState on %s: extractor failed (%d so far): %s", self.resolved_topic, self.errors, exc
+                )
             return
         with self._lock:
             self._latest = mode

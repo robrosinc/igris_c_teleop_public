@@ -106,7 +106,9 @@ class OperatorFrameAnchor:
     def _realign(self, raw: HumanData) -> None:
         placement = self._placement(raw)
         if placement is None:
-            logger.warning("operator frame not re-anchored at this resume: the skeleton gives no heading (hip line too short)")
+            logger.warning(
+                "operator frame not re-anchored at this resume: the skeleton gives no heading (hip line too short)"
+            )
             return
         heading, center = placement
         old_yaw, old_shift = self.yaw, self.shift

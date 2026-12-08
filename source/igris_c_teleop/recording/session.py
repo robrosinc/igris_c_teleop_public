@@ -136,10 +136,14 @@ class RecorderSession:
                 self._stop(END_WRITER_FAILED)
             elif self._disk_low(now):
                 self._stop(END_DISK_LOW)
-            elif not self._writer.record(self.topics.snapshot(), self.topics.take_frames(), self.topics.camera_info(), now=now):
+            elif not self._writer.record(
+                self.topics.snapshot(), self.topics.take_frames(), self.topics.camera_info(), now=now
+            ):
                 self.rows_dropped += 1
                 if self.rows_dropped in (1, 10, 100) or self.rows_dropped % 1000 == 0:
-                    logger.warning("Recording %04d: row dropped, the writer is behind (%d so far)", self._index, self.rows_dropped)
+                    logger.warning(
+                        "Recording %04d: row dropped, the writer is behind (%d so far)", self._index, self.rows_dropped
+                    )
         self._publish_state(now)
 
     def _poll_toggle(self, now: float) -> bool:
@@ -150,7 +154,10 @@ class RecorderSession:
                 self._controller_silent = True
                 self._tracker.reset()
                 if self.recording:
-                    logger.warning("Recording %04d continues without the headset relay; it ends with the next toggle or at shutdown", self._index)
+                    logger.warning(
+                        "Recording %04d continues without the headset relay; it ends with the next toggle or at shutdown",
+                        self._index,
+                    )
             return False
         self._controller_silent = False
         count = self.controller.count
@@ -169,7 +176,12 @@ class RecorderSession:
         free = self._disk_free(self.run_directory)
         if free < self.config.min_free_gb * GIB:
             self.refused += 1
-            logger.error("Recording not started: %.1f GiB free at %s, at least %.1f GiB needed", free / GIB, self.config.record_root, self.config.min_free_gb)
+            logger.error(
+                "Recording not started: %.1f GiB free at %s, at least %.1f GiB needed",
+                free / GIB,
+                self.config.record_root,
+                self.config.min_free_gb,
+            )
             return
         index = self._index + 1
         directory = self.run_directory / f"{index:04d}"
@@ -180,7 +192,10 @@ class RecorderSession:
                 streams=streams,
                 max_queue=self.config.max_queue,
                 meta=dict(
-                    self._meta, index=index, state_hz=self.config.state_hz, image_max_hz=self.config.image_max_hz,
+                    self._meta,
+                    index=index,
+                    state_hz=self.config.state_hz,
+                    image_max_hz=self.config.image_max_hz,
                     cameras=list(self.selection.active),
                 ),
             )
@@ -195,7 +210,12 @@ class RecorderSession:
         self.started += 1
         if self.topics.snapshot().body is None:
             logger.warning("Recording %04d starts without robot state: no lowstate received yet", index)
-        logger.warning("Recording %04d STARTED in %s (cameras %s)", index, directory, format_camera_selection(self.selection.active))
+        logger.warning(
+            "Recording %04d STARTED in %s (cameras %s)",
+            index,
+            directory,
+            format_camera_selection(self.selection.active),
+        )
 
     def _stop(self, reason: str) -> None:
         writer, self._writer = self._writer, None
@@ -216,7 +236,11 @@ class RecorderSession:
         log = logger.error if status["failed"] else logger.info
         log(
             "Recording %04d written: %d rows, %d images, %d rows dropped, %d errors%s",
-            index, status["rows"], status["images"], status["rows_dropped"], status["errors"],
+            index,
+            status["rows"],
+            status["images"],
+            status["rows_dropped"],
+            status["errors"],
             f" ({status['error']})" if status["error"] else "",
         )
 
@@ -226,7 +250,9 @@ class RecorderSession:
             return
         self._last_state, self._last_state_at = state, now
         try:
-            written = self.publisher.publish(RecordingStateSample(recording=state[0], demo_index=state[1], stamp_ns=int(self._wall_ns())))
+            written = self.publisher.publish(
+                RecordingStateSample(recording=state[0], demo_index=state[1], stamp_ns=int(self._wall_ns()))
+            )
         except Exception as error:  # noqa: BLE001
             written = False
             if self.states_rejected == 0:
@@ -245,7 +271,11 @@ class RecorderSession:
         for index, writer in self._closing:
             writer.close(max(0.0, deadline - time.monotonic()))
             if not writer.finished:
-                logger.error("Recording %04d: the writer did not finish within %.0f s; its last rows may be missing", index, self.config.drain_timeout_s)
+                logger.error(
+                    "Recording %04d: the writer did not finish within %.0f s; its last rows may be missing",
+                    index,
+                    self.config.drain_timeout_s,
+                )
             self._report(index, writer)
         self._closing.clear()
         for _ in range(3):  # best-effort topic: repeat so the headset sees the end

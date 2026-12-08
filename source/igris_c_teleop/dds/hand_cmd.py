@@ -50,7 +50,12 @@ class HandCmdDdsPublisher:
             return
         self.published += 1
         if self.published == 1:
-            logger.info("First HandCmd written on %s: ids=%s q=%s", self.resolved_topic, list(MOTOR_IDS), np.round(values, 3).tolist())
+            logger.info(
+                "First HandCmd written on %s: ids=%s q=%s",
+                self.resolved_topic,
+                list(MOTOR_IDS),
+                np.round(values, 3).tolist(),
+            )
 
     def close(self) -> None:
         try:

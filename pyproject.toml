@@ -66,6 +66,7 @@ joblib = "*"
 imageio = ">=2.34"
 # vr_link/src (vr_link) decodes VRS1 FlatBuffers; must match the pinned flatc.
 flatbuffers = ">=24,<26"
+ruff = ">=0.9,<1"
 
 [tool.pixi.activation]
 scripts = ["scripts/activate.sh"]
@@ -76,7 +77,12 @@ teleop = { cmd = "igris-c-teleop", description = "Teleop session: producer + vr-
 producer = { cmd = "igris-c-gmr", description = "Run the producer alone, no video downlink (append -- --dds_namespace <ns> ...)" }
 replay = { cmd = "igris-c-gmr --reference_only --dds_interface lo --dds_namespace igris_c_replay --replay_vrs1", description = "Loopback reference-only replay (append -- <file>.vrs1)" }
 check-env = { cmd = "python -c \"import igris_c_sdk, mujoco, mink, vr_link, general_motion_retargeting, igris_c_teleop; assert hasattr(igris_c_sdk, 'JoyPublisher'); print(igris_c_sdk.__file__)\"" }
+fmt = { cmd = "ruff format", description = "Format the project's Python code with Ruff" }
 
 [tool.ruff]
 line-length = 120
 target-version = "py312"
+extend-exclude = ["thirdparty"]
+
+[tool.ruff.format]
+exclude = ["*.md"]

@@ -77,7 +77,13 @@ class RefStateDdsPublisher:
             return
         self.published += 1
         if self.published == 1:
-            logger.info("First RefState written on %s (%d joints, stamp %d.%09d)", self.resolved_topic, REF_JOINT_COUNT, sec, nanosec)
+            logger.info(
+                "First RefState written on %s (%d joints, stamp %d.%09d)",
+                self.resolved_topic,
+                REF_JOINT_COUNT,
+                sec,
+                nanosec,
+            )
 
     def close(self) -> None:
         try:

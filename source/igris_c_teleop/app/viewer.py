@@ -81,7 +81,9 @@ def ik_target_names(gmr: Any) -> tuple[str, ...]:
     return tuple(names)
 
 
-def _add_connector(scn: Any, geom_type: Any, width: float, start: np.ndarray, end: np.ndarray, rgba: np.ndarray) -> bool:
+def _add_connector(
+    scn: Any, geom_type: Any, width: float, start: np.ndarray, end: np.ndarray, rgba: np.ndarray
+) -> bool:
     if scn.ngeom >= scn.maxgeom:
         return False
     geom = scn.geoms[scn.ngeom]
@@ -182,7 +184,9 @@ class ReferenceViewer:
 
         if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
             return None
-        logger.info("Opening the viewer window. If the process ends here, the display is not reachable: pass --no_viewer.")
+        logger.info(
+            "Opening the viewer window. If the process ends here, the display is not reachable: pass --no_viewer."
+        )
         from general_motion_retargeting import ROBOT_BASE_DICT, VIEWER_CAM_DISTANCE_DICT
 
         return cls(
@@ -230,7 +234,9 @@ class ReferenceViewer:
                         draw_targets(scn, targets, self._target_names)
             handle.sync()
         except Exception as exc:
-            logger.warning("Viewer update failed (%s: %s); viewer off, the producer keeps running.", type(exc).__name__, exc)
+            logger.warning(
+                "Viewer update failed (%s: %s); viewer off, the producer keeps running.", type(exc).__name__, exc
+            )
             self._disable()
             return False
         elapsed = time.perf_counter() - start

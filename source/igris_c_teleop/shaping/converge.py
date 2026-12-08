@@ -144,7 +144,9 @@ class ResumeEdge:
 
     def update(self, teleop_state: TeleopState, resume_count: int) -> bool:
         resume_count = int(resume_count)
-        edge = teleop_state == TeleopState.RESUMING and (self._prev_state != TeleopState.RESUMING or resume_count != self._prev_count)
+        edge = teleop_state == TeleopState.RESUMING and (
+            self._prev_state != TeleopState.RESUMING or resume_count != self._prev_count
+        )
         self._prev_state = teleop_state
         self._prev_count = resume_count
         return edge
@@ -275,7 +277,9 @@ class ConvergeGate:
         self._pending_since = 0.0
         self._pending_logged: float | None = None  # time of the last "waiting" log, None before the first one
         self._held_qpos: np.ndarray | None = None  # last reference returned, held while a trigger waits
-        self._resume_request = 0  # resume_count of the RESUMING last seen to start (0: none / headset without the field)
+        self._resume_request = (
+            0  # resume_count of the RESUMING last seen to start (0: none / headset without the field)
+        )
         self._converged_resume_count = 0
         self.started = 0
         self.deferred = 0
@@ -311,7 +315,9 @@ class ConvergeGate:
         self._converged_resume_count = 0
         self._hand.reset()
 
-    def _triggers(self, teleop_state: TeleopState, connected_edge: bool, robot_mode: int | None, resume_count: int) -> list[str]:
+    def _triggers(
+        self, teleop_state: TeleopState, connected_edge: bool, robot_mode: int | None, resume_count: int
+    ) -> list[str]:
         found: list[str] = []
         if self._resume_edge.update(teleop_state, resume_count):
             found.append(TRIGGER_RESUME)
@@ -319,7 +325,11 @@ class ConvergeGate:
         elif connected_edge and teleop_state == TeleopState.UNKNOWN:
             found.append(TRIGGER_CONNECT)
         if robot_mode is not None:
-            entering = robot_mode in self.low_level_modes and self._prev_mode is not None and self._prev_mode not in self.low_level_modes
+            entering = (
+                robot_mode in self.low_level_modes
+                and self._prev_mode is not None
+                and self._prev_mode not in self.low_level_modes
+            )
             self._prev_mode = int(robot_mode)
             if entering:
                 found.append(TRIGGER_LOW_LEVEL)
@@ -361,7 +371,11 @@ class ConvergeGate:
         trigger = None
         if self._pending is not None:
             if lowstate is None or lowstate[1] > self.lowstate_max_age_s:
-                reason = "none received" if lowstate is None else f"age {lowstate[1]:.2f} s > {self.lowstate_max_age_s:.2f} s"
+                reason = (
+                    "none received"
+                    if lowstate is None
+                    else f"age {lowstate[1]:.2f} s > {self.lowstate_max_age_s:.2f} s"
+                )
                 publish = self._held_qpos is not None
                 if self._pending_logged is None:
                     deferred = self._pending
@@ -373,12 +387,20 @@ class ConvergeGate:
                         self._pending,
                         reason,
                         now - self._pending_since,
-                        "the last reference is held" if publish else "nothing is published (no earlier reference to hold)",
+                        "the last reference is held"
+                        if publish
+                        else "nothing is published (no earlier reference to hold)",
                     )
                 if publish:
                     qpos[:] = self._held_qpos
                 return ConvergeStatus(
-                    True, 0.0, None, deferred, waiting=True, publish=publish, converged_resume_count=self._converged_resume_count
+                    True,
+                    0.0,
+                    None,
+                    deferred,
+                    waiting=True,
+                    publish=publish,
+                    converged_resume_count=self._converged_resume_count,
                 )
             q0 = np.asarray(lowstate[0], dtype=np.float64).reshape(-1)
             if q0.shape != self.hinge_indices.shape:
@@ -416,7 +438,11 @@ class ConvergeGate:
                 # The joints are no longer the live ones: put the root where their feet meet the live reference's feet.
                 qpos[:FREE_JOINT_QPOS_SIZE] = self._root.solve(q_live, qpos)
             if self._ramp.done:
-                logger.warning("convergence ramp finished after %.2f s (residual %.3f rad)", now - self._ramp._t0, self._ramp.residual)
+                logger.warning(
+                    "convergence ramp finished after %.2f s (residual %.3f rad)",
+                    now - self._ramp._t0,
+                    self._ramp.residual,
+                )
                 self._ramp = None
                 progress = 1.0
             else:

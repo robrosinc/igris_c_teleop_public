@@ -97,7 +97,9 @@ class DdsChannel:
             else:
                 channel.Init(int(domain_id), str(namespace))
         if hasattr(channel, "IsInitialized") and not channel.IsInitialized():
-            raise SystemExit(f"igris_c_sdk ChannelFactory failed to initialize (domain {domain_id}, namespace {namespace!r}).")
+            raise SystemExit(
+                f"igris_c_sdk ChannelFactory failed to initialize (domain {domain_id}, namespace {namespace!r})."
+            )
         # The wire contract (type names, service topic prefix) is whatever the installed wheel was
         # built from, so it must match the robot bridge; log what we actually loaded.
         logger.info(

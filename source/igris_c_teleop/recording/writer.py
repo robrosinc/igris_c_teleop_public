@@ -198,13 +198,20 @@ class SegmentWriter:
 
     def status(self) -> dict[str, Any]:
         return dict(
-            directory=str(self.directory), **self._counts(), error=self.error, failed=self.failed,
-            finished=self.finished, queue_size=self._queue.qsize(),
+            directory=str(self.directory),
+            **self._counts(),
+            error=self.error,
+            failed=self.failed,
+            finished=self.finished,
+            queue_size=self._queue.qsize(),
         )
 
     def _counts(self) -> dict[str, int]:
         return dict(
-            rows=self.rows, images=self.images, rows_dropped=self.rows_dropped, duplicate_frames=self.duplicates,
+            rows=self.rows,
+            images=self.images,
+            rows_dropped=self.rows_dropped,
+            duplicate_frames=self.duplicates,
             errors=self.errors,
         )
 
@@ -267,7 +274,9 @@ class SegmentWriter:
             return
         extension = image_extension(frame.encoding, frame.data)
         if extension is None:
-            self._skip(f"format:{frame.stream}", f"{frame.stream}: unknown image format {frame.encoding!r}, frames not stored")
+            self._skip(
+                f"format:{frame.stream}", f"{frame.stream}: unknown image format {frame.encoding!r}, frames not stored"
+            )
             return
         relative = Path(frame.stream) / f"{frame.stamp_ns}.{extension}"
         try:
@@ -285,10 +294,20 @@ class SegmentWriter:
         described = self._meta["streams"][frame.stream]
         if described["frames"] == 0:
             size = image_size(frame.data)
-            described.update(encoding=frame.encoding, width=None if size is None else size[0], height=None if size is None else size[1])
+            described.update(
+                encoding=frame.encoding,
+                width=None if size is None else size[0],
+                height=None if size is None else size[1],
+            )
             expected = getattr(stream, "expected_size", None)
             if expected is not None and size is not None and tuple(size) != tuple(expected):
-                logger.warning("Recording %s: %s frames are %dx%d, expected %dx%d", self.directory.name, frame.stream, *size, *expected)
+                logger.warning(
+                    "Recording %s: %s frames are %dx%d, expected %dx%d",
+                    self.directory.name,
+                    frame.stream,
+                    *size,
+                    *expected,
+                )
         described["frames"] += 1
         try:
             references = {camera: self._save_info(camera, infos.get(camera)) for camera in stream.cameras}
@@ -318,10 +337,17 @@ class SegmentWriter:
             return None
         info = sample.value
         identity = dict(
-            width=int(info.width), height=int(info.height), K=info.K, D=info.D,
-            distortion_model=str(info.distortion_model), frame_id=str(info.frame_id), camera=camera,
+            width=int(info.width),
+            height=int(info.height),
+            K=info.K,
+            D=info.D,
+            distortion_model=str(info.distortion_model),
+            frame_id=str(info.frame_id),
+            camera=camera,
         )
-        key = hashlib.sha256(json.dumps(json_safe(identity), sort_keys=True, separators=(",", ":")).encode()).hexdigest()[:24]
+        key = hashlib.sha256(
+            json.dumps(json_safe(identity), sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest()[:24]
         if key not in self._info_ids:
             _line(self._calibrations, dict(id=key, **identity, first_capture_stamp_ns=int(info.stamp_ns)))
             self._info_ids.add(key)

@@ -34,7 +34,12 @@ from ..dds.cmd_vel import DEFAULT_CMD_VEL_TOPIC
 from ..dds.hand_cmd import DEFAULT_HAND_TOPIC
 from ..dds.robot_topics import DEFAULT_HANDSTATE_TOPIC, DEFAULT_LOWCMD_TOPIC, RobotTopicNames, RobotTopics
 from ..dds.state_readers import DEFAULT_LOWSTATE_TOPIC, DEFAULT_ROBOTSTATE_TOPIC
-from ..recording.cameras import DEFAULT_CAMERA_SELECTION, CameraSelection, format_camera_selection, parse_camera_selection
+from ..recording.cameras import (
+    DEFAULT_CAMERA_SELECTION,
+    CameraSelection,
+    format_camera_selection,
+    parse_camera_selection,
+)
 from ..recording.session import RecorderConfig, RecorderSession, free_bytes
 
 logger = logging.getLogger("igris_c_teleop.recorder")
@@ -47,12 +52,21 @@ GIB = 1024**3
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        prog="python -m igris_c_teleop.app.recorder", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+        prog="python -m igris_c_teleop.app.recorder",
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     dds = parser.add_argument_group("igris_c_sdk DDS (same values as the producer)")
-    dds.add_argument("--dds_namespace", type=str, required=True, help="Robot-unit namespace: a wrong value fails silently.")
+    dds.add_argument(
+        "--dds_namespace", type=str, required=True, help="Robot-unit namespace: a wrong value fails silently."
+    )
     dds.add_argument("--dds_domain_id", type=int, default=0)
-    dds.add_argument("--dds_interface", type=str, default=None, help="Pin CycloneDDS to one network interface; unset honours $CYCLONEDDS_URI / defaults.")
+    dds.add_argument(
+        "--dds_interface",
+        type=str,
+        default=None,
+        help="Pin CycloneDDS to one network interface; unset honours $CYCLONEDDS_URI / defaults.",
+    )
     dds.add_argument("--dds_topic_naming", choices=TOPIC_NAMINGS, default="native")
 
     topics = parser.add_argument_group("topics (bare names, resolved under the namespace)")
@@ -62,28 +76,60 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     topics.add_argument("--lowcmd_dds_topic", type=str, default=DEFAULT_LOWCMD_TOPIC)
     topics.add_argument("--hand_dds_topic", type=str, default=DEFAULT_HAND_TOPIC)
     topics.add_argument("--cmd_vel_dds_topic", type=str, default=DEFAULT_CMD_VEL_TOPIC)
-    topics.add_argument("--controller_dds_topic", type=str, default=DEFAULT_CONTROLLER_TOPIC, help="Headset record toggle relay of the producer.")
-    topics.add_argument("--recording_state_dds_topic", type=str, default=DEFAULT_RECORDING_STATE_TOPIC, help="Recording state this recorder publishes for the headset HUD.")
+    topics.add_argument(
+        "--controller_dds_topic",
+        type=str,
+        default=DEFAULT_CONTROLLER_TOPIC,
+        help="Headset record toggle relay of the producer.",
+    )
+    topics.add_argument(
+        "--recording_state_dds_topic",
+        type=str,
+        default=DEFAULT_RECORDING_STATE_TOPIC,
+        help="Recording state this recorder publishes for the headset HUD.",
+    )
 
     record = parser.add_argument_group("recording")
-    record.add_argument("--record_root", type=Path, default=DEFAULT_RECORD_ROOT, help="Folder below which <start time>/<NNNN>/ is created per recording.")
     record.add_argument(
-        "--record_cameras", type=str, default=format_camera_selection(DEFAULT_CAMERA_SELECTION), metavar="STREAMS",
+        "--record_root",
+        type=Path,
+        default=DEFAULT_RECORD_ROOT,
+        help="Folder below which <start time>/<NNNN>/ is created per recording.",
+    )
+    record.add_argument(
+        "--record_cameras",
+        type=str,
+        default=format_camera_selection(DEFAULT_CAMERA_SELECTION),
+        metavar="STREAMS",
         help="Comma-separated camera streams to store (eyes_stereo, left_hand, right_hand, d435_color), or 'none' for "
         "state only. Only these are subscribed.",
     )
     record.add_argument("--state_hz", type=float, default=50.0, help="Rows per second in state.jsonl.")
     record.add_argument(
-        "--record_image_max_hz", type=float, default=0.0,
+        "--record_image_max_hz",
+        type=float,
+        default=0.0,
         help="Upper bound of stored frames per second and stream: a frame is kept when its capture time is at least "
         "1/Hz after the last kept one. 0 (default) stores every received frame.",
     )
-    record.add_argument("--max_queue", type=int, default=512, help="Rows the writer may be behind before rows are dropped.")
-    record.add_argument("--min_free_gb", type=float, default=5.0, help="A recording does not start with less free disk space.")
-    record.add_argument("--drain_timeout", type=float, default=8.0, help="Seconds a shutdown waits for the files of an open recording.")
-    record.add_argument("--no_duplicate_check", action="store_true", help="Skip the start-up check for another recorder on this namespace.")
+    record.add_argument(
+        "--max_queue", type=int, default=512, help="Rows the writer may be behind before rows are dropped."
+    )
+    record.add_argument(
+        "--min_free_gb", type=float, default=5.0, help="A recording does not start with less free disk space."
+    )
+    record.add_argument(
+        "--drain_timeout", type=float, default=8.0, help="Seconds a shutdown waits for the files of an open recording."
+    )
+    record.add_argument(
+        "--no_duplicate_check",
+        action="store_true",
+        help="Skip the start-up check for another recorder on this namespace.",
+    )
 
-    parser.add_argument("--status_period", type=float, default=5.0, help="Seconds between status lines; 0 disables them.")
+    parser.add_argument(
+        "--status_period", type=float, default=5.0, help="Seconds between status lines; 0 disables them."
+    )
     parser.add_argument("--log_level", type=str, default="INFO")
     return parser.parse_args(argv)
 
