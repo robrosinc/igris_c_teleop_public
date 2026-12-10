@@ -64,12 +64,13 @@ import uuid
 from pathlib import Path
 
 import numpy as np
-from general_motion_retargeting.hand_retarget.igris_c_hand_command import HandSourceArbiter
-from vr_link.messages.teleop_dds import CONTROLLER_TOPIC as DEFAULT_CONTROLLER_TOPIC
-from vr_link.messages.teleop_dds import MOTION_FEEDBACK_TOPIC as DEFAULT_MOTION_FEEDBACK_TOPIC
-from vr_link.messages.teleop_dds import MotionFeedbackSample, controller_sample_from_vr_state
-from vr_link.network.dds.teleop import ControllerStatePublisher, MotionFeedbackPublisher
-from vr_link.types import TeleopState
+
+from ..link.messages.teleop_dds import CONTROLLER_TOPIC as DEFAULT_CONTROLLER_TOPIC
+from ..link.messages.teleop_dds import MOTION_FEEDBACK_TOPIC as DEFAULT_MOTION_FEEDBACK_TOPIC
+from ..link.messages.teleop_dds import MotionFeedbackSample, controller_sample_from_vr_state
+from ..link.network.dds.teleop import ControllerStatePublisher, MotionFeedbackPublisher
+from ..link.types import TeleopState
+from ..retarget.gmr.hand_retarget.igris_c_hand_command import HandSourceArbiter
 
 from ..dds import (
     DEFAULT_CMD_VEL_TOPIC,
@@ -447,8 +448,9 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit("--viewer_fps must be positive.")
     velocity_lpf_hz = args.velocity_lpf_hz if args.velocity_lpf_hz > 0.0 else None
 
-    from general_motion_retargeting import GeneralMotionRetargeting
     from loop_rate_limiters import RateLimiter
+
+    from ..retarget.gmr import GeneralMotionRetargeting
 
     gmr = GeneralMotionRetargeting(
         src_human="xrobot",

@@ -1,2 +1,3 @@
-# Sourced by Pixi. Keep GMR available without inheriting other overlays.
-export PYTHONPATH="${PIXI_PROJECT_ROOT}/thirdparty/gmr"
+# Sourced by Pixi. Clear PYTHONPATH so the login shell's overlays (a ROS workspace
+# with a package also named igris_c_sdk) cannot shadow the env's packages.
+export PYTHONPATH=""

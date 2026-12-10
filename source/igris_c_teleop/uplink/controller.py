@@ -7,7 +7,7 @@ hold, left thumbstick click -> motion preset ``HOME``.
 
 from __future__ import annotations
 
-from vr_link.types import VRInputState
+from ..link.types import VRInputState
 
 BUTTON_PRESSED_THRESHOLD = 0.5  # VRS1 buttons are floats (0/1 on current senders)
 

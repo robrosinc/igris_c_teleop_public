@@ -23,7 +23,7 @@ from __future__ import annotations
 import logging
 
 import numpy as np
-from vr_link.types import BODY_JOINT_NAMES, VRInputState
+from ..link.types import BODY_JOINT_NAMES, VRInputState
 
 from .ramp import JointRamp
 

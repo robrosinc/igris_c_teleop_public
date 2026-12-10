@@ -8,8 +8,8 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import numpy as np
-from general_motion_retargeting.vr_uplink_convention import to_xrobot_convention
-from vr_link.tcp_device import (
+
+from ..link.tcp_device import (
     VRS1_HEADER_FORMAT,
     VRS1_HEADER_SIZE,
     VRS1_MAGIC,
@@ -17,7 +17,8 @@ from vr_link.tcp_device import (
     TcpVRDevice,
     decode_vr_state_payload,
 )
-from vr_link.types import BODY_JOINT_NAMES, VRInputState
+from ..link.types import BODY_JOINT_NAMES, VRInputState
+from .joint_convention import to_xrobot_convention
 
 DEFAULT_POSE_PORT = 9102
 

@@ -187,7 +187,7 @@ class ReferenceViewer:
         logger.info(
             "Opening the viewer window. If the process ends here, the display is not reachable: pass --no_viewer."
         )
-        from general_motion_retargeting import ROBOT_BASE_DICT, VIEWER_CAM_DISTANCE_DICT
+        from ..retarget.gmr import ROBOT_BASE_DICT, VIEWER_CAM_DISTANCE_DICT
 
         return cls(
             gmr.xml_file,

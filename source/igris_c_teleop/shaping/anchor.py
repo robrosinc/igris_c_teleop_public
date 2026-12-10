@@ -32,7 +32,7 @@ import logging
 import math
 
 import numpy as np
-from vr_link.types import TeleopState
+from ..link.types import TeleopState
 
 from .converge import ResumeEdge
 

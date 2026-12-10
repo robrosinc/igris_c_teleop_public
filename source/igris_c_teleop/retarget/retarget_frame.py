@@ -92,7 +92,7 @@ class RetargetFramePayloadBuilder:
         session_id: str | None = None,
     ) -> None:
         import mujoco as mj
-        from general_motion_retargeting.utils.motion_utils import get_default_keybody_names
+        from .gmr.motion_utils import get_default_keybody_names
 
         if target_fps <= 0.0:
             raise ValueError(f"target_fps must be positive, got {target_fps}.")
@@ -164,8 +164,8 @@ class RetargetFramePayloadBuilder:
         and only against a previous frame of the same ``source_session_id``.
         """
 
-        from general_motion_retargeting.rot_utils import quat_diff_np
-        from general_motion_retargeting.utils.motion_utils import build_motion_data
+        from .gmr.motion_utils import build_motion_data
+        from .gmr.rot_utils import quat_diff_np
 
         qpos = np.asarray(qpos, dtype=np.float64)
         if qpos.shape != (self.nq,):

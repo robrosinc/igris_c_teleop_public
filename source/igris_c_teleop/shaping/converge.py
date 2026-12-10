@@ -69,7 +69,7 @@ import logging
 from dataclasses import dataclass
 
 import numpy as np
-from vr_link.types import TeleopState
+from ..link.types import TeleopState
 
 from .ramp import JointRamp, RateLimiter
 

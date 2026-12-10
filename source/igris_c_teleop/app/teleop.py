@@ -2,9 +2,9 @@
 
 Starts two child processes of this pixi env with one DDS namespace/domain for both:
 
-  1. ``vr-link-stream`` (``vr_link.cli.stream``): camera + calibration + frame-matched
+  1. ``vr-link-stream`` (``igris_c_teleop.link.cli.stream``): camera + calibration + frame-matched
      robot state to the headset (ports 9100/9101). The target picks the packaged
-     vr_link config: robot -> ``stream_dds.yaml`` (igris_c_camera DDS topic, measured
+     ``link/configs`` file: robot -> ``stream_dds.yaml`` (igris_c_camera DDS topic, measured
      calibration), usb -> ``stream_usb.yaml`` (stereo camera on this PC), mujoco ->
      ``stream_dds_mujoco.yaml``, isaac -> ``stream_dds_isaac.yaml``, shm ->
      ``stream_shm.yaml`` (simulator shared-memory segment).
@@ -85,9 +85,9 @@ class ChildCommand:
 
 
 def packaged_stream_config(filename: str) -> Path:
-    """Path of a config shipped in the installed ``vr_link`` package (editable or wheel)."""
+    """Path of a stream config shipped in this package's ``link/configs`` (editable or wheel)."""
 
-    return Path(str(resources.files("vr_link") / "configs" / filename))
+    return Path(str(resources.files("igris_c_teleop.link") / "configs" / filename))
 
 
 def parse_args(argv: Sequence[str] | None = None) -> tuple[argparse.Namespace, list[str]]:
@@ -223,7 +223,7 @@ def build_commands(
         stream_argv = [
             python,
             "-m",
-            "vr_link.cli.stream",
+            "igris_c_teleop.link.cli.stream",
             "--source",
             source,
             "--config",

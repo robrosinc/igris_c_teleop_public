@@ -1,6 +1,7 @@
-# SDK DDS teleoperation. Pixi installs the existing SDK wheel and the local
-# vr_link package. The activation hook adds the pinned GMR checkout to the
-# import path without importing dependencies from a system overlay.
+# SDK DDS teleoperation. Pixi installs the existing SDK wheel and the vr_link
+# submodule (wire schema binding). The headset link code (source/igris_c_teleop/link)
+# and the GMR subset (source/igris_c_teleop/retarget/gmr) live in this package.
+# The activation hook clears PYTHONPATH so no system overlay is imported.
 
 [project]
 name = "igris_c_teleop"
@@ -23,6 +24,10 @@ build-backend = "setuptools.build_meta"
 [tool.setuptools.packages.find]
 where = ["source"]
 
+[tool.setuptools.package-data]
+"igris_c_teleop.link.configs" = ["*.yaml"]
+"igris_c_teleop.retarget.gmr" = ["LICENSE", "ik_configs/*.json", "assets/**/*"]
+
 [tool.pixi.workspace]
 channels = ["conda-forge"]
 platforms = ["linux-64"]
@@ -32,19 +37,17 @@ python = "3.12.*"
 pip = "*"
 numpy = ">=2.0"
 scipy = ">=1.13"
-# general_motion_retargeting imports torch at package import.
-pytorch-cpu = ">=2.4"
-# --- vr-link-stream (vr_link `video` + `calibration` features, bounds copied from
-# thirdparty/vr_link/pyproject.toml). conda-forge ffmpeg behind PyAV carries libx264,
+# --- stream process (link/cli/stream.py: video + calibration, bounds copied from
+# vr_link's pyproject.toml). conda-forge ffmpeg behind PyAV carries libx264,
 # h264_nvenc, h264_vaapi, h264_qsv; OpenCV decodes the camera JPEG topic.
 av = ">=17.0.1,<18"
 opencv = ">=4.10,<5"
 pyyaml = ">=6.0,<7"
 
 [tool.pixi.pypi-dependencies]
-# This repo and the VRS1 receiver, installed editable (source/ and thirdparty/vr_link
-# stay the import roots; edits are live). Repository and distribution were renamed
-# vr_link_schema / vr-link-schema -> vr_link / vr-link in 2026-09.
+# This repo and the vr_link submodule, installed editable. This package uses only the
+# generated FlatBuffers binding of vr_link (module vr_link_generated); the receiver, the
+# stream sender and the DDS helpers were moved into source/igris_c_teleop/link.
 igris_c_teleop = { path = ".", editable = true }
 vr-link = { path = "thirdparty/vr_link", editable = true }
 # igris_c_sdk pybind binding (CycloneDDS statically linked), the release wheel of the public
@@ -61,10 +64,7 @@ daqp = ">=0.9"
 qpsolvers = ">=4.5"
 loop-rate-limiters = ">=1.2"
 rich = "*"
-joblib = "*"
-# general_motion_retargeting/__init__ imports robot_motion_viewer -> imageio (viewer unused by the producer).
-imageio = ">=2.34"
-# vr_link/src (vr_link) decodes VRS1 FlatBuffers; must match the pinned flatc.
+# link/ decodes and builds the vr_link FlatBuffers records; must match the pinned flatc.
 flatbuffers = ">=24,<26"
 ruff = ">=0.9,<1"
 
@@ -76,13 +76,14 @@ scripts = ["scripts/activate.sh"]
 teleop = { cmd = "igris-c-teleop", description = "Teleop session: producer + vr-link-stream headset video downlink (append -- --dds_namespace <ns> [--target robot|usb|mujoco|isaac|shm] [producer args])" }
 producer = { cmd = "igris-c-gmr", description = "Run the producer alone, no video downlink (append -- --dds_namespace <ns> ...)" }
 replay = { cmd = "igris-c-gmr --reference_only --dds_interface lo --dds_namespace igris_c_replay --replay_vrs1", description = "Loopback reference-only replay (append -- <file>.vrs1)" }
-check-env = { cmd = "python -c \"import igris_c_sdk, mujoco, mink, vr_link, general_motion_retargeting, igris_c_teleop; assert hasattr(igris_c_sdk, 'JoyPublisher'); print(igris_c_sdk.__file__)\"" }
+check-env = { cmd = "python -c \"import igris_c_sdk, mujoco, mink, vr_link_generated, igris_c_teleop.link, igris_c_teleop.retarget.gmr.motion_retarget; assert hasattr(igris_c_sdk, 'JoyPublisher'); print(igris_c_sdk.__file__)\"" }
 fmt = { cmd = "ruff format", description = "Format the project's Python code with Ruff" }
 
 [tool.ruff]
 line-length = 120
 target-version = "py312"
-extend-exclude = ["thirdparty"]
+# retarget/gmr holds files copied from GMR; they keep the upstream formatting.
+extend-exclude = ["thirdparty", "source/igris_c_teleop/retarget/gmr"]
 
 [tool.ruff.format]
 exclude = ["*.md"]

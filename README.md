@@ -41,18 +41,19 @@ igris_c_teleop
         ├─ DDS    control-mode request    ──>  robot   (controller buttons)
         └─ DDS    motion feedback         ──>  headset HUD (via vr-link-stream)
 
-vr-link-stream (vr_link)   robot camera + robot state  ──>  headset   (started by `pixi run teleop`)
+vr-link-stream             robot camera + robot state  ──>  headset   (started by `pixi run teleop`)
 recorder (optional)        robot state, commands, camera frames (DDS, read only)  ──>  files   (`--record`)
 ```
 
-Source layout follows the pipeline (`source/igris_c_teleop/`): `uplink` (headset input),
-`retarget`, `shaping`, `dds` (outputs), `recording` (the recorder), `app` (entry points).
+Source layout follows the pipeline (`source/igris_c_teleop/`): `link` (TCP link to the headset:
+pose receiver, video and robot-state sender), `uplink` (headset input), `retarget` (with the GMR
+subset in `retarget/gmr`), `shaping`, `dds` (outputs), `recording` (the recorder), `app` (entry points).
 
 ## Setup
 
 Requirements: Linux x86_64, git, [pixi](https://pixi.sh), network access to GitHub, conda-forge
-and PyPI. Pixi installs the pinned `igris_c_sdk` wheel and sets up the GMR and
-`vr_link` submodules for the environment.
+and PyPI. Pixi installs the pinned `igris_c_sdk` wheel and the `vr_link` submodule (wire schema)
+for the environment.
 
 ```bash
 git clone --recurse-submodules <this repo>
@@ -232,16 +233,17 @@ Rollback to the unshaped reference: `--no_converge --arm_hold off`. Single switc
 `--converge_joints all` (whole-body ramp), `--no_resume_anchor`, `--no_source_timing`,
 `--no_viewer`, `--walk_stream_idle` (zero `cmd_vel` while Active and idle).
 
-## Submodules
+## Submodule
 
-- `thirdparty/gmr`: fork of [GMR (General Motion Retargeting)](https://github.com/YanjieZe/GMR)
-  with the IGRIS-C robot model and VR uplink conventions added.
-- `thirdparty/vr_link`: headset protocol, TCP receiver and the `vr-link-stream` downlink sender.
+- `thirdparty/vr_link`: the wire schema shared with the headset app (`vr_link.fbs` and its
+  generated bindings). The TCP receiver, the `vr-link-stream` downlink sender and the DDS helpers
+  that used to live there are in `source/igris_c_teleop/link`.
 
 ## License
 
-`thirdparty/gmr` is a modified version of [GMR](https://github.com/YanjieZe/GMR),
-Copyright 2025 Yanjie Ze, released under the **MIT License**. The original license text is kept
-in `thirdparty/gmr/LICENSE` and applies to our modifications of that code as well. Robot assets
-bundled with GMR (for example `assets/unitree_g1`, `assets/pal_talos`) and vendored utilities
-carry their own license files next to them.
+`source/igris_c_teleop/retarget/gmr` holds the part of
+[GMR (General Motion Retargeting)](https://github.com/YanjieZe/GMR) this producer uses, copied
+from our fork `robrosinc/GMR` (f3f78b1): the retargeter, the IGRIS-C IK configuration and robot
+model, the hand command mapping and the motion utilities. GMR is Copyright 2025 Yanjie Ze and
+released under the **MIT License**; the license text is kept in
+`source/igris_c_teleop/retarget/gmr/LICENSE` and applies to our modifications of that code as well.

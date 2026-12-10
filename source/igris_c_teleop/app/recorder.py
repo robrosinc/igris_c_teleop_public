@@ -25,11 +25,10 @@ import signal
 import time
 from pathlib import Path
 
-from vr_link.messages.teleop_dds import CONTROLLER_TOPIC as DEFAULT_CONTROLLER_TOPIC
-from vr_link.messages.teleop_dds import RECORDING_STATE_TOPIC as DEFAULT_RECORDING_STATE_TOPIC
-from vr_link.network.dds.teleop import ControllerStateSubscriber, RecordingStatePublisher, RecordingStateSubscriber
-
 from ..dds.channel import TOPIC_NAMINGS, DdsChannel
+from ..link.messages.teleop_dds import CONTROLLER_TOPIC as DEFAULT_CONTROLLER_TOPIC
+from ..link.messages.teleop_dds import RECORDING_STATE_TOPIC as DEFAULT_RECORDING_STATE_TOPIC
+from ..link.network.dds.teleop import ControllerStateSubscriber, RecordingStatePublisher, RecordingStateSubscriber
 from ..dds.cmd_vel import DEFAULT_CMD_VEL_TOPIC
 from ..dds.hand_cmd import DEFAULT_HAND_TOPIC
 from ..dds.robot_topics import DEFAULT_HANDSTATE_TOPIC, DEFAULT_LOWCMD_TOPIC, RobotTopicNames, RobotTopics

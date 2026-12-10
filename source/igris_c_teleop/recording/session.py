@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from vr_link.messages.teleop_dds import RecordingStateSample, RecordToggleTracker
+from ..link.messages.teleop_dds import RecordingStateSample, RecordToggleTracker
 
 from .cameras import CAMERA_STREAMS, CameraSelection, format_camera_selection
 from .writer import DEFAULT_MAX_QUEUE, SegmentWriter

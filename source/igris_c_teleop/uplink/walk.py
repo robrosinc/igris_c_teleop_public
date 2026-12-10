@@ -24,7 +24,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import math
 
-from vr_link.types import VRInputState
+from ..link.types import VRInputState
 
 DEFAULT_MAX_LINEAR = 0.5  # m/s at full left-stick deflection (gamepad kMaxLinear)
 DEFAULT_MAX_YAW_RATE = 0.8  # rad/s at full right-stick deflection (gamepad kMaxAngular)
