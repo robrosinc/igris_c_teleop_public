@@ -15,7 +15,7 @@ dependencies = []
 
 [project.scripts]
 igris-c-gmr = "igris_c_teleop.app.producer:main"
-igris-c-teleop = "igris_c_teleop.app.teleop:main"
+igris-c-teleop = "igris_c_teleop.app.launcher:main"
 
 [build-system]
 requires = ["setuptools>=64"]

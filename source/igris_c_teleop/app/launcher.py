@@ -43,7 +43,7 @@ from ..dds import TOPIC_NAMINGS, cyclonedds_xml
 from ..recording.cameras import format_camera_selection, parse_camera_selection
 from .targets import DEFAULT_TARGET, TARGETS
 
-logger = logging.getLogger("igris_c_teleop.teleop")
+logger = logging.getLogger("igris_c_teleop.launcher")
 
 STREAM_CHILD = "stream"
 STREAM_MODULE = "igris_c_teleop.app.stream"
