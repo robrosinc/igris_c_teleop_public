@@ -1,7 +1,8 @@
-"""VR input data model and device interface for the VRS1 uplink.
+"""VR input data model and device interface for the headset uplink.
 
-Shared by every Python receiver of the ``robros.vr.VRState`` record (the
-simulator, the real-robot producer, offline tools). The interface is
+The decoded form of one ``robros.vr.uplink.OperatorState`` record (vr_link
+protocol 3); the wire names differ in places (``Control.resume_id`` is
+``resume_count`` here, ``Packet.time_ns`` is ``source_timestamp_ns``). The interface is
 device-agnostic so fake and real VR implementations can be exchanged without
 changing the consumer.
 """
@@ -12,7 +13,7 @@ import enum
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
-# Wire order of ``VRState.body_joints``: the PICO body-tracking 24-joint
+# Wire order of ``Tracking.body_joints``: the PICO body-tracking 24-joint
 # skeleton (SMPL-X body order). The retargeting IK config
 # (retarget/gmr/ik_configs/vr_to_igris_c.json) names its human bodies with these.
 BODY_JOINT_NAMES = (
@@ -73,7 +74,7 @@ class HandTrackingState:
 
 
 class TeleopState(enum.IntEnum):
-    """Headset teleop control state (``VRState.teleop_state``, wire values).
+    """Headset teleop control state (``Control.teleop_state``, wire values).
 
     Mirrors vr_system ``ETeleopControlState`` plus ``UNKNOWN`` (0), the value
     senders older than the field produce. State, not an event: receivers
@@ -135,8 +136,8 @@ class VRInputState:
     episode_started: bool = False
     episode_ended: bool = False
 
-    # Headset-UI recording toggle requests as a monotonic counter (VRS1
-    # record_toggle_count). State, not an event: consumers apply
+    # Headset-UI recording toggle requests as a monotonic counter (wire
+    # Control.record_toggle_count). State, not an event: consumers apply
     # (new - last_seen) % 2 toggles and re-seed last_seen on reconnect.
     record_toggle_count: int = 0
 
@@ -146,18 +147,18 @@ class VRInputState:
     left_hand: HandTrackingState | None = None
     right_hand: HandTrackingState | None = None
 
-    # Headset teleop control state at the time of the record (VRS1
-    # teleop_state). UNKNOWN from senders older than the field; always live,
+    # Headset teleop control state at the time of the record (wire
+    # Control.teleop_state). UNKNOWN from senders older than the field; always live,
     # even on the frozen snapshots re-sent while Paused/Countdown.
     teleop_state: TeleopState = TeleopState.UNKNOWN
 
-    # Id of the headset's current Start/Resume request (VRS1 resume_count):
+    # Id of the headset's current Start/Resume request (wire Control.resume_id):
     # changes each time the headset enters Resuming. The producer echoes the id
-    # whose convergence finished (Signals.converged_resume_count). 0 = none
-    # (senders older than the field).
+    # whose convergence finished (downlink TeleopFeedback.converged_resume_id).
+    # 0 = none.
     resume_count: int = 0
 
-    # Sender clock of this record in ns (VRS1 timestamp_ns). It runs on the
+    # Sender clock of this record in ns (wire Packet.time_ns). It runs on the
     # sender's own clock, unrelated to ``timestamp``: use differences only.
     # Each record carries a new value, also the frozen snapshots re-sent while
     # Paused. 0 = the source provides none.

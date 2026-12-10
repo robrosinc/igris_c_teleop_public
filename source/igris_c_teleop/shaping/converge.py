@@ -39,8 +39,8 @@ keeps them continuous upstream (:mod:`.anchor`).
 Triggers (each starts, or restarts, the ramp):
 
 * the headset reports ``TeleopState.RESUMING`` after any other state, or with
-  a new ``resume_count`` (first Start and every Resume; the VRS1
-  ``teleop_state`` / ``resume_count`` fields);
+  a new ``resume_count`` (first Start and every Resume; the uplink
+  ``Control.teleop_state`` / ``resume_id`` fields);
 * the skeleton (re)connects while the headset sends no ``teleop_state``
   (pre-2.1 headsets; connection edge is the only start signal they give);
 * the robot enters the low-level family (``ROBOT_STATE_LOW`` /
@@ -126,7 +126,7 @@ def converge_qpos_indices(model, joint_set: str) -> np.ndarray:
 
 
 class ResumeEdge:
-    """The headset's Start/Resume request on the VRS1 stream.
+    """The headset's Start/Resume request on the uplink stream.
 
     True on the record that reports ``RESUMING`` after any other state, or
     ``RESUMING`` with a new ``resume_count`` (a new request whose PAUSED
@@ -226,7 +226,7 @@ class ConvergeStatus:
     residual: float = 0.0  # max |ramp output - live reference| in rad while the ramp runs, 0.0 otherwise
     waiting: bool = False  # a trigger waits for a fresh LowState; qpos holds the last returned reference
     publish: bool = True  # False only while waiting with no earlier reference to hold: nothing may go out
-    converged_resume_count: int = 0  # echo of VRState.resume_count whose convergence finished, 0 = none
+    converged_resume_count: int = 0  # echo of the headset's resume id whose convergence finished, 0 = none
 
 
 class ConvergeGate:
@@ -348,7 +348,7 @@ class ConvergeGate:
     ) -> ConvergeStatus:
         """Shape ``qpos`` in place for this tick; ``lowstate`` is ``(q31, age_s)`` or None.
 
-        ``resume_count`` is the headset's ``VRState.resume_count`` of this record (0 from
+        ``resume_count`` is the headset's resume id (``Control.resume_id``) of this record (0 from
         a headset without the field).
         """
 

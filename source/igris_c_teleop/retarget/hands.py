@@ -1,4 +1,4 @@
-"""Normalized 12-motor finger command (``handcmd`` motor order) from VRS1 hand data.
+"""Normalized 12-motor finger command (``handcmd`` motor order) from the uplink hand data.
 
 Wraps gmr's ``igris_c_hand_command.HandCommandState``: 0 = open, 1 = closed;
 motor order 11..16 right hand, 21..26 left hand (thumb flexion, index, middle,

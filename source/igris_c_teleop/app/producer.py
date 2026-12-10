@@ -3,8 +3,8 @@
 Robot topics share the selected DDS domain, namespace, and topic naming.
 
 Pipeline
-  The headset sends VRS1 poses and controller state over TCP (port 9102 by
-  default). GMR retargets each new headset record, and the neck override uses
+  The headset sends poses and controller state over TCP (vr_link protocol 3
+  uplink, port 9102 by default). GMR retargets each new headset record, and the neck override uses
   the head pose to set the neck targets. --no_source_timing publishes on every
   loop tick.
   Arm hold freezes an arm while its bare hand is untracked. The convergence
@@ -48,9 +48,11 @@ Controller inputs
   --walk_stream_idle streams velocity throughout Active, including idle zeros.
 
 Reference-only playback
-  Use --reference_only with --replay_vrs1 to publish poses without hand,
+  Use --reference_only with --replay to publish poses without hand,
   walking, or mode commands. The replay task sets up a loopback namespace.
-     pixi run --locked replay -- path/to/recording.vrs1
+     pixi run --locked replay -- path/to/recording.vrl3
+  A protocol 2 recording (.vrs1) is converted once with
+  tools/convert_vrs1_recording.py.
 """
 
 from __future__ import annotations
@@ -111,9 +113,9 @@ from ..uplink.walk import (
     ThumbstickWalk,
     WalkStream,
 )
-from ..uplink.vrs1_source import (
+from ..uplink.headset_source import (
     DEFAULT_POSE_PORT,
-    Vrs1FileSource,
+    RecordingFileSource,
     build_human_data,
     open_live_device,
     skeleton_complete,
@@ -136,19 +138,22 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=DEFAULT_TARGET,
         help="Robot or simulator target. Isaac defaults to the v1 reference format.",
     )
-    vr = parser.add_argument_group("VRS1 input")
-    vr.add_argument("--pose_host", type=str, default="0.0.0.0", help="Interface the VRS1 listener binds to.")
+    vr = parser.add_argument_group("headset input")
+    vr.add_argument("--pose_host", type=str, default="0.0.0.0", help="Interface the uplink listener binds to.")
     vr.add_argument(
-        "--pose_port", type=int, default=DEFAULT_POSE_PORT, help="TCP port the headset's VRS1 uplink connects to."
+        "--pose_port", type=int, default=DEFAULT_POSE_PORT, help="TCP port the headset's uplink connects to."
     )
     vr.add_argument(
         "--stale_timeout",
         type=float,
         default=0.5,
-        help="Seconds without a VRS1 record before the device counts as disconnected.",
+        help="Seconds without a headset record before the device counts as disconnected.",
     )
     vr.add_argument(
-        "--replay_vrs1", type=Path, default=None, help="Loop a .vrs1 recording instead of listening for the headset."
+        "--replay",
+        type=Path,
+        default=None,
+        help="Loop an uplink recording (protocol 3 records) instead of listening for the headset.",
     )
 
     retarget = parser.add_argument_group("retargeting")
@@ -643,13 +648,13 @@ def main(argv: list[str] | None = None) -> int:
                 lowstate_dds = LowStateSubscriber(channel, args.lowstate_dds_topic)
                 mode_dds = RobotModeSubscriber(channel, args.robotstate_dds_topic)
                 logger.info(
-                    "Convergence ramp triggers: VRS1 teleop_state RESUMING, robot modes %s on %s",
+                    "Convergence ramp triggers: headset teleop_state RESUMING, robot modes %s on %s",
                     sorted(converge.low_level_modes),
                     mode_dds.resolved_topic,
                 )
-        if args.replay_vrs1 is not None:
-            device = Vrs1FileSource(args.replay_vrs1)
-            logger.info("Replaying %d VRS1 records from %s", len(device), args.replay_vrs1)
+        if args.replay is not None:
+            device = RecordingFileSource(args.replay)
+            logger.info("Replaying %d headset records from %s", len(device), args.replay)
         else:
             device = open_live_device(args.pose_host, args.pose_port, args.stale_timeout)
             logger.info("Listening for the headset pose uplink on %s:%d", args.pose_host, args.pose_port)
@@ -733,10 +738,11 @@ def main(argv: list[str] | None = None) -> int:
                 if hold_arbiter is not None:
                     hold_arbiter.reset()
                 if time.monotonic() - last_wait_log >= 5.0:
-                    # A TCP client may be attached without sending VRS1 records yet:
+                    # A TCP client may be attached without sending pose records yet:
                     # the headset streams poses only once its start countdown reaches Active.
                     logger.info(
-                        "Waiting for fresh VRS1 poses on port %d (no valid record within %.1fs); nothing is published",
+                        "Waiting for fresh headset poses on port %d (no valid record within %.1fs); "
+                        "nothing is published",
                         args.pose_port,
                         args.stale_timeout,
                     )
@@ -811,7 +817,7 @@ def main(argv: list[str] | None = None) -> int:
                             arm_hold_left=holding[0],
                             arm_hold_right=holding[1],
                             stamp_ns=int(now * 1e9),
-                            # The headset leaves Resuming for Active when this equals its VRState.resume_count.
+                            # The headset leaves Resuming for Active when this equals its resume id.
                             converged_resume_count=status.converged_resume_count,
                         )
                     )

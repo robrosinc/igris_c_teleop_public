@@ -1,6 +1,6 @@
-"""``RobotState``: robot joint state matched to the video frame it precedes.
+"""``RobotStateSample``: robot joint state matched to the video frame it precedes (``State.robot``).
 
-Joint order contract (also documented in vr_link.fbs):
+Joint order contract (also documented in vr_link_downlink.fbs):
 
 * ``body_*``: 31 radians in the igris_c_sdk joint-space order
   (:data:`BODY_SERIAL_JOINT_NAMES`), the order of ``LowState.joint_state``,
@@ -22,9 +22,9 @@ from typing import Optional, Sequence, Tuple
 
 import flatbuffers
 import numpy as np
-import vr_link_generated as _vr_link
+import vr_link_downlink_generated as _fb
 
-from .envelope import DecodedEnvelope, MessageKind, finish_envelope, read_table
+from .framing import U64_MASK
 
 BODY_JOINT_COUNT = 31
 HAND_MOTOR_COUNT = 12
@@ -65,8 +65,6 @@ BODY_SERIAL_JOINT_NAMES: Tuple[str, ...] = (
 )
 assert len(BODY_SERIAL_JOINT_NAMES) == BODY_JOINT_COUNT
 
-_U64 = 0xFFFFFFFFFFFFFFFF
-
 
 @dataclass(frozen=True)
 class StampedVector:
@@ -90,7 +88,7 @@ class RobotStateSample:
 
 
 _GROUPS = (
-    # (field, expected length, add vector, add valid, add stamp, read valid, read numpy, read length, read stamp)
+    # (field, expected length); the generated accessor names derive from the field name.
     ("body_actual", BODY_JOINT_COUNT),
     ("body_reference", BODY_JOINT_COUNT),
     ("hand_actual", HAND_MOTOR_COUNT),
@@ -111,34 +109,37 @@ def _as_vector(name: str, expected: int, vec: StampedVector) -> np.ndarray:
     return values
 
 
-def build_robot_state_payload(sample: RobotStateSample, *, seq: int, wall_ns: int, sim_ns: int = 0) -> bytes:
-    builder = flatbuffers.Builder(512)
+def append_robot_state(builder: flatbuffers.Builder, sample: RobotStateSample) -> int:
+    """Append the RobotState table of ``sample`` and return its offset (ValueError on a bad sample)."""
+
+    pose: Optional[Tuple[float, ...]] = None
+    if sample.base_pose is not None:
+        pose = tuple(float(v) for v in sample.base_pose)
+        if len(pose) != 7:
+            raise ValueError("base_pose must be (px, py, pz, qw, qx, qy, qz)")
     offsets = {}
     for name, expected in _GROUPS:
         vec: Optional[StampedVector] = getattr(sample, name)
         if vec is not None:
             offsets[name] = builder.CreateNumpyVector(_as_vector(name, expected, vec))
-    _vr_link.RobotStateStart(builder)
+    _fb.RobotStateStart(builder)
     for name, _ in _GROUPS:
         vec = getattr(sample, name)
         camel = _camel(name)
         if vec is None:
-            getattr(_vr_link, f"RobotStateAdd{camel}Valid")(builder, False)
+            getattr(_fb, f"RobotStateAdd{camel}Valid")(builder, False)
             continue
-        getattr(_vr_link, f"RobotStateAdd{camel}")(builder, offsets[name])
-        getattr(_vr_link, f"RobotStateAdd{camel}Valid")(builder, True)
-        getattr(_vr_link, f"RobotStateAdd{camel}StampNs")(builder, int(vec.stamp_ns) & _U64)
-    if sample.base_pose is not None:
-        pose = tuple(float(v) for v in sample.base_pose)
-        if len(pose) != 7:
-            raise ValueError("base_pose must be (px, py, pz, qw, qx, qy, qz)")
-        _vr_link.RobotStateAddBasePose(builder, _vr_link.CreatePose(builder, *pose, True))
-    body = _vr_link.RobotStateEnd(builder)
-    return finish_envelope(builder, body, _vr_link.Message.RobotState, seq=seq, wall_ns=wall_ns, sim_ns=sim_ns)
+        getattr(_fb, f"RobotStateAdd{camel}")(builder, offsets[name])
+        getattr(_fb, f"RobotStateAdd{camel}Valid")(builder, True)
+        getattr(_fb, f"RobotStateAdd{camel}StampNs")(builder, int(vec.stamp_ns) & U64_MASK)
+    if pose is not None:
+        _fb.RobotStateAddBasePose(builder, _fb.CreatePose(builder, *pose, True))
+    return _fb.RobotStateEnd(builder)
 
 
-def decode_robot_state(env: DecodedEnvelope) -> RobotStateSample:
-    state = read_table(env, MessageKind.ROBOT_STATE, _vr_link.RobotState)
+def read_robot_state(state) -> RobotStateSample:
+    """RobotStateSample from a generated RobotState object."""
+
     fields = {}
     for name, expected in _GROUPS:
         camel = _camel(name)

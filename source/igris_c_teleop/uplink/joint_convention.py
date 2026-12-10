@@ -1,4 +1,4 @@
-"""Joint-orientation convention adapter for the VR (VRS1) pose uplink.
+"""Joint-orientation convention adapter for the VR pose uplink.
 
 It converts the SENDER's joint orientation convention into the one the IK
 configuration's rot_offset calibration expects
@@ -7,8 +7,8 @@ touches positions and has nothing to do with policy actions.
 
 It is consumed through the ``body_joint_adapter`` hook of the uplink receiver:
 ``to_ik_convention(joint_name, quat_wxyz) -> quat_wxyz`` is exactly that hook's
-signature, so ``vrs1_source`` passes the function to ``TcpVRDevice`` /
-``decode_vr_state_payload``. The constant belongs to the IK configuration it
+signature, so ``headset_source`` passes the function to ``TcpVRDevice`` /
+``decode_operator_payload``. The constant belongs to the IK configuration it
 was solved against, not to the wire contract; only the joint name list comes
 from the link package.
 

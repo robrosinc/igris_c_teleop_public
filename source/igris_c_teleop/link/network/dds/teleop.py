@@ -107,7 +107,7 @@ class _JoyPublisher:
 
 
 class ControllerStatePublisher(_JoyPublisher):
-    """``vr/controller``: hosted by the VRS1 receiver (igris_c_gmr)."""
+    """``vr/controller``: hosted by the uplink receiver (the producer)."""
 
     def __init__(self, sdk, topic: str = CONTROLLER_TOPIC, *, factory=None, qos=None) -> None:
         super().__init__(sdk, topic, CONTROLLER_FRAME_ID, factory=factory, qos=qos)

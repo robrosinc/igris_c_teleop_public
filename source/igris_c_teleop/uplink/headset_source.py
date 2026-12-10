@@ -1,65 +1,67 @@
-"""VRS1 input sources: the live headset device and a ``.vrs1`` file replay."""
+"""Headset input sources: the live uplink device and a recording replay.
+
+A recording is the byte stream of the uplink connection (port 9102) saved to
+a file: framed ``robros.vr.uplink.Packet`` records of vr_link protocol 3.
+Recordings of protocol 2 (``.vrs1``) are converted once with
+``tools/convert_vrs1_recording.py``.
+"""
 
 from __future__ import annotations
 
-import struct
 import time
 from collections.abc import Iterator
 from pathlib import Path
 
 import numpy as np
 
-from ..link.tcp_device import (
-    VRS1_HEADER_FORMAT,
-    VRS1_HEADER_SIZE,
-    VRS1_MAGIC,
-    VRS1_MAX_PAYLOAD_BYTES,
-    TcpVRDevice,
-    decode_vr_state_payload,
-)
+from ..link.messages.framing import UPLINK_MAX_PAYLOAD_BYTES, FramingError, RecordReader
+from ..link.messages.uplink import UplinkKind, parse_uplink
+from ..link.network.tcp_device import TcpVRDevice, decode_operator_payload
 from ..link.types import BODY_JOINT_NAMES, VRInputState
 from .joint_convention import to_ik_convention
 
 DEFAULT_POSE_PORT = 9102
 
 
-def iter_vrs1_payloads(data: bytes) -> Iterator[bytes]:
-    """Yield the FlatBuffers payload of every complete VRS1 record in ``data``.
+def iter_operator_payloads(data: bytes) -> Iterator[bytes]:
+    """Yield the packet payload of every complete OperatorState record in ``data``.
 
-    Resynchronizes on the magic like the TCP receiver; a trailing partial
-    record is ignored.
+    Resynchronizes on the magic like the TCP receiver; other records (Hello)
+    and a trailing partial record are skipped. Raises ValueError for a
+    protocol 2 recording.
     """
 
-    magic = struct.pack(">I", VRS1_MAGIC)
-    offset = 0
-    while True:
-        start = data.find(magic, offset)
-        if start < 0 or start + VRS1_HEADER_SIZE > len(data):
-            return
-        _magic, size = struct.unpack(VRS1_HEADER_FORMAT, data[start : start + VRS1_HEADER_SIZE])
-        if size == 0 or size > VRS1_MAX_PAYLOAD_BYTES:
-            offset = start + len(magic)
+    reader = RecordReader(max_payload_bytes=UPLINK_MAX_PAYLOAD_BYTES)
+    payloads = reader.feed(data)
+    if reader.legacy_magic is not None:
+        raise ValueError(
+            f"protocol 2 recording ({reader.legacy_magic} records); convert it with tools/convert_vrs1_recording.py"
+        )
+    for payload in payloads:
+        try:
+            kind = parse_uplink(payload).kind
+        except FramingError:
             continue
-        end = start + VRS1_HEADER_SIZE + size
-        if end > len(data):
-            return
-        yield data[start + VRS1_HEADER_SIZE : end]
-        offset = end
+        if kind is UplinkKind.OPERATOR_STATE:
+            yield payload
 
 
-class Vrs1FileSource:
-    """Replays a ``.vrs1`` recording with the ``TcpVRDevice`` polling interface.
+class RecordingFileSource:
+    """Replays an uplink recording with the ``TcpVRDevice`` polling interface.
 
     Each ``advance`` call yields the next decodable record (looping at the
     end), so the replay runs at the caller's tick rate rather than the recorded
-    timing. Body joints go through the same gmr convention adapter as the live
-    device.
+    timing. Body joints go through the same joint convention adapter as the
+    live device.
     """
 
     def __init__(self, path: Path) -> None:
-        self._payloads = list(iter_vrs1_payloads(Path(path).read_bytes()))
+        try:
+            self._payloads = list(iter_operator_payloads(Path(path).read_bytes()))
+        except ValueError as error:
+            raise ValueError(f"{path}: {error}") from error
         if not self._payloads:
-            raise ValueError(f"No complete VRS1 records in {path}.")
+            raise ValueError(f"No complete OperatorState records in {path}.")
         self._index = 0
         self._connected = False
 
@@ -81,7 +83,7 @@ class Vrs1FileSource:
         for _ in range(len(self._payloads)):
             payload = self._payloads[self._index]
             self._index = (self._index + 1) % len(self._payloads)
-            state = decode_vr_state_payload(payload, timestamp=now, body_joint_adapter=to_ik_convention)
+            state = decode_operator_payload(payload, timestamp=now, body_joint_adapter=to_ik_convention)
             if state is not None:
                 return state
         return VRInputState(timestamp=now, connected=False)
@@ -91,7 +93,7 @@ class Vrs1FileSource:
 
 
 def open_live_device(host: str, port: int, stale_timeout: float) -> TcpVRDevice:
-    """VRS1 TCP server the headset connects to, with the gmr joint convention applied."""
+    """Uplink TCP server the headset connects to, with the IK joint convention applied."""
 
     return TcpVRDevice(host=host, port=port, stale_timeout=stale_timeout, body_joint_adapter=to_ik_convention)
 
@@ -113,9 +115,9 @@ def skeleton_complete(state: VRInputState) -> bool:
 
 __all__ = [
     "DEFAULT_POSE_PORT",
-    "Vrs1FileSource",
+    "RecordingFileSource",
     "build_human_data",
-    "iter_vrs1_payloads",
+    "iter_operator_payloads",
     "open_live_device",
     "skeleton_complete",
 ]

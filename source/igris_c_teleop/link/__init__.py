@@ -1,32 +1,27 @@
-"""PC side of the headset link: VRS1 pose uplink and VRL2 downlink (video, calibration, robot state).
+"""PC side of the headset link (vr_link protocol 3): pose uplink and downlink (video, calibration, state).
 
 ``.types`` holds the decoded uplink data model and the ``VRDevice``
-interface; ``.network.tcp_device`` (also importable as ``.tcp_device``) holds
-the VRS1 framing, the record builder/decoder and the TCP server-side receiver.
-The flatc binding is the flat module ``vr_link_generated`` of the
-``thirdparty/vr_link`` submodule (the wire schema). Body-joint orientation
+interface; ``.network.tcp_device`` holds the ``OperatorState`` record
+builder/decoder and the TCP server-side receiver. The flatc bindings are the
+flat modules ``vr_link_uplink_generated`` / ``vr_link_downlink_generated`` of
+the ``thirdparty/vr_link`` submodule (the wire schema). Body-joint orientation
 conventions are the consumer's concern: pass a ``body_joint_adapter`` (see
-``tcp_device``).
+``network.tcp_device``).
 
 The downlink side (``messages``, ``network.tcp_server``, ``video``,
 ``sources``, ``pipeline``, ``network.dds``) and the stereo calibration
-package (``calibration``) are imported explicitly by their users; importing
-this package stays dependency-light (flatbuffers + numpy). ``app/stream.py``
-is the process that runs the downlink.
+package (``calibration``) are imported explicitly by their users.
+``app/stream.py`` is the process that runs the downlink.
 """
 
 from .network.tcp_device import (
     BODY_JOINT_COUNT,
     HEAD_VALID_BIT,
-    VRS1_HEADER_FORMAT,
-    VRS1_HEADER_SIZE,
-    VRS1_MAGIC,
-    VRS1_MAX_PAYLOAD_BYTES,
     BodyJointAdapter,
     Quat,
     TcpVRDevice,
-    build_vr_state_record,
-    decode_vr_state_payload,
+    build_operator_record,
+    decode_operator_payload,
 )
 from .types import (
     BODY_JOINT_NAMES,
@@ -51,10 +46,6 @@ __all__ = [
     "TrackedPose",
     "VRDevice",
     "VRInputState",
-    "VRS1_HEADER_FORMAT",
-    "VRS1_HEADER_SIZE",
-    "VRS1_MAGIC",
-    "VRS1_MAX_PAYLOAD_BYTES",
-    "build_vr_state_record",
-    "decode_vr_state_payload",
+    "build_operator_record",
+    "decode_operator_payload",
 ]

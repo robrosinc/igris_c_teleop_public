@@ -217,7 +217,7 @@ class SignalsProvider:
     away does not leave the HUD showing a stale "recording". ``motion_feedback: dds``
     fills ``converging``/``arm_hold_*`` from the newest ``teleop/motion_feedback``
     sample the same way (stale reads as idle). The producer's ``converge_progress``
-    is deprecated and not forwarded (``Signals.converge_progress`` is always 0).
+    is deprecated and not forwarded (protocol 3 has no field for it).
     ``converged_resume_count`` is forwarded unchanged and reads 0 when stale.
     """
 

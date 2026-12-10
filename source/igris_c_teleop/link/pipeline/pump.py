@@ -1,7 +1,7 @@
 """Camera source -> H.264 encoder -> downlink server loop of the stream process.
 
 The pump owns the blocking loop; the connection handling itself is the
-non-blocking :class:`..network.tcp_server.EnvelopeTcpServer`, which queues
+non-blocking :class:`..network.tcp_server.DownlinkTcpServer`, which queues
 records, drops delta frames until a new headset's first IDR, and disconnects
 a receiver that falls too far behind.
 
@@ -11,8 +11,8 @@ honour a keyframe request from a fresh connection, optionally pace to
 time and simulation time (0 for real cameras).
 
 While the source delivers no frames (NO CAMERA targets, camera down) and a
-headset is connected, a state-only heartbeat (``Signals`` and, when a
-``robot_state_now`` provider is given, ``RobotState``) goes out at
+headset is connected, a ``State`` record without a frame (the signals and,
+when a ``robot_state_now`` provider is given, the robot state) goes out at
 ``state_heartbeat_hz`` so the HUD keeps showing the producer feedback and the
 robot state. The source read timeout is capped to the heartbeat period.
 
@@ -43,7 +43,7 @@ from ..sources.dds_camera import DdsCameraSource
 from ..messages.robot_state import RobotStateSample
 from ..messages.video import VideoStream
 from ..messages.signals import SignalsSample
-from ..network.tcp_server import EnvelopeTcpServer
+from ..network.tcp_server import DownlinkTcpServer
 
 logger = logging.getLogger(__name__)
 
@@ -60,7 +60,7 @@ DEFAULT_STATE_HEARTBEAT_HZ = 10.0
 
 
 class StreamPump:
-    """Drives one camera source into one :class:`EnvelopeTcpServer`.
+    """Drives one camera source into one :class:`DownlinkTcpServer`.
 
     ``source`` needs ``open()``, ``close()`` and ``read(timeout) -> Optional[Frame]``.
     """
@@ -68,7 +68,7 @@ class StreamPump:
     def __init__(
         self,
         source: DdsCameraSource,
-        server: EnvelopeTcpServer,
+        server: DownlinkTcpServer,
         *,
         encoder_cfg: EncoderConfig,
         max_fps: Optional[float] = None,
@@ -117,7 +117,7 @@ class StreamPump:
         return self.state_heartbeat_hz > 0.0 and (self.signals_now is not None or self.robot_state_now is not None)
 
     def _maybe_send_state_heartbeat(self) -> None:
-        """Send Signals/RobotState without a frame, at most once per heartbeat period."""
+        """Send a State record without a frame, at most once per heartbeat period."""
 
         if not self._heartbeat_enabled() or not self.server.client_connected:
             return

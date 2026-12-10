@@ -6,7 +6,7 @@
 [project]
 name = "igris_c_teleop"
 version = "0.1.0"
-description = "VRS1 headset teleoperation producer for the IGRIS-C whole-body policy runtime"
+description = "VR headset teleoperation producer for the IGRIS-C whole-body policy runtime"
 requires-python = "==3.12.*"
 readme = "README.md"
 # Runtime deps are supplied by pixi (conda + pypi sections below), not by this list:
@@ -46,7 +46,8 @@ pyyaml = ">=6.0,<7"
 
 [tool.pixi.pypi-dependencies]
 # This repo and the vr_link submodule, installed editable. This package uses only the
-# generated FlatBuffers binding of vr_link (module vr_link_generated); the receiver, the
+# generated FlatBuffers bindings of vr_link (protocol 3: vr_link_uplink_generated,
+# vr_link_downlink_generated; tools/convert_vrs1_recording.py also the protocol 2 module); the receiver, the
 # stream sender and the DDS helpers were moved into source/igris_c_teleop/link.
 igris_c_teleop = { path = ".", editable = true }
 vr-link = { path = "thirdparty/vr_link", editable = true }
@@ -75,8 +76,8 @@ scripts = ["scripts/activate.sh"]
 # teleop = the full session (producer + stream, two child processes); producer = the producer alone.
 teleop = { cmd = "igris-c-teleop", description = "Teleop session: producer + stream (headset video downlink) (append -- --dds_namespace <ns> [--target robot|mujoco|isaac] [producer args])" }
 producer = { cmd = "igris-c-gmr", description = "Run the producer alone, no video downlink (append -- --dds_namespace <ns> ...)" }
-replay = { cmd = "igris-c-gmr --reference_only --dds_interface lo --dds_namespace igris_c_replay --replay_vrs1", description = "Loopback reference-only replay (append -- <file>.vrs1)" }
-check-env = { cmd = "python -c \"import igris_c_sdk, mujoco, mink, vr_link_generated, igris_c_teleop.link, igris_c_teleop.retarget.gmr.motion_retarget; assert hasattr(igris_c_sdk, 'JoyPublisher'); print(igris_c_sdk.__file__)\"" }
+replay = { cmd = "igris-c-gmr --reference_only --dds_interface lo --dds_namespace igris_c_replay --replay", description = "Loopback reference-only replay (append -- <file>.vrl3)" }
+check-env = { cmd = "python -c \"import igris_c_sdk, mujoco, mink, vr_link_uplink_generated, vr_link_downlink_generated, igris_c_teleop.link, igris_c_teleop.retarget.gmr.motion_retarget; assert hasattr(igris_c_sdk, 'JoyPublisher'); print(igris_c_sdk.__file__)\"" }
 fmt = { cmd = "ruff format", description = "Format the project's Python code with Ruff" }
 
 [tool.ruff]

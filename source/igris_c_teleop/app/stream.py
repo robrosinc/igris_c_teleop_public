@@ -1,11 +1,11 @@
 """The downlink sender: camera video, calibration and robot state to the headset.
 
-Port 9100 carries framed FlatBuffers ``Envelope`` records (Calibration once,
-then per frame Signals -> RobotState -> VideoFrame); port 9101 answers a
-``CalibrationRequest`` with a ``Calibration``. With ``head_rgb.enable`` a
-second video stream (``VideoFrame.stream_id = HeadRgb``, the head colour
-camera's DDS topic) is encoded on its own thread and interleaved on 9100
-without state records.
+Port 9100 carries framed FlatBuffers downlink packets of vr_link protocol 3
+(Hello, Calibration once, then per frame State -> VideoFrame); port 9101
+answers a ``CalibrationRequest`` with a ``Calibration``. With
+``head_rgb.enable`` a second video stream (``VideoFrame.stream = HeadRgb``, the
+head colour camera's DDS topic) is encoded on its own thread and interleaved on
+9100 without State records.
 
 The camera frames and the robot state always come from DDS; ``--target`` picks
 the ``targets.<name>`` overrides of the config file (calibration provider and
@@ -42,7 +42,7 @@ from ..link.network.calibration_server import (
     json_file_provider,
     yaml_file_provider,
 )
-from ..link.network.tcp_server import EnvelopeTcpServer
+from ..link.network.tcp_server import DownlinkTcpServer
 from ..link.pipeline.config import EncoderConfig, PumpConfig, load_pump_config, resolve_config_path
 from ..link.pipeline.pump import StreamPump
 from ..link.pipeline.robot_state import DdsStateBuffers, RobotStateAssembler, SignalsProvider
@@ -123,7 +123,7 @@ def build_head_source(cfg: PumpConfig, dds: DdsRuntime) -> DdsCameraSource:
     return DdsCameraSource(dds.channel, head.camera_topic, frame_id=head.frame_id, width=head.width, height=head.height)
 
 
-def build_head_pump(cfg: PumpConfig, dds: DdsRuntime, server: EnvelopeTcpServer, *, verbose: bool) -> StreamPump:
+def build_head_pump(cfg: PumpConfig, dds: DdsRuntime, server: DownlinkTcpServer, *, verbose: bool) -> StreamPump:
     """Video-only pump for ``VideoStream.HEAD_RGB``: no calibration, state or heartbeat providers."""
 
     head = cfg.head_rgb
@@ -250,7 +250,7 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
         closers.append(dds.close)
         source = build_source(cfg, dds)
         provider = build_calibration_provider(cfg, source)
-        server = EnvelopeTcpServer(host=cfg.stream.host, port=cfg.stream.port, send_calibration=provider is not None)
+        server = DownlinkTcpServer(host=cfg.stream.host, port=cfg.stream.port, send_calibration=provider is not None)
         calibration_server = None
         if provider is not None:
             calibration_server = CalibrationServer(

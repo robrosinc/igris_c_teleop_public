@@ -11,7 +11,7 @@ axis to +-1 (robotHandler.cpp) and the walk policy applies its own deadband and 
 ``WalkStream`` decides which ticks publish: only while a stick is outside its deadzone, then a short
 stop burst. The robot merges every walk source into one buffer, so an idle headset stays silent.
 
-Axis convention assumed from the VRS1 contract (``ControllerInput.thumbstick`` = (x, y), each in
+Axis convention assumed from the uplink contract (``ControllerInput.thumbstick`` = (x, y), each in
 [-1, 1]) and the OpenXR thumbstick frame (+x right, +y forward): left ``y`` -> ``vx``, left ``x``
 -> ``vy`` with +x (right) giving a negative (rightward) ``vy``, right ``x`` -> ``yaw_rate`` with +x
 giving a negative (clockwise) rate. The gamepad node negates evdev's up/left-negative axes for the
@@ -74,7 +74,7 @@ def scalar_deadzone(value: float, deadzone: float) -> float:
 
 
 class ThumbstickWalk:
-    """VRS1 thumbsticks -> ``WalkVelocity``; ``WALK_STOP`` whenever the headset is not Active."""
+    """Headset thumbsticks -> ``WalkVelocity``; ``WALK_STOP`` whenever the headset is not Active."""
 
     def __init__(
         self,

@@ -1,4 +1,4 @@
-"""Source -> encoder -> Envelope server loop over loopback."""
+"""Source -> encoder -> downlink server loop over loopback."""
 
 import socket
 import threading
@@ -9,21 +9,21 @@ import pytest
 
 from igris_c_teleop.link.calibration import ideal
 from igris_c_teleop.link.messages import (
-    MessageKind,
+    DownlinkKind,
     RecordReader,
     RobotStateSample,
     SignalsSample,
     SourceKind,
     VideoStream,
     decode_calibration,
-    decode_robot_state,
-    decode_signals,
+    decode_hello,
+    decode_state,
     decode_video_frame,
-    parse_envelope,
+    parse_downlink,
 )
 from igris_c_teleop.link.messages.robot_state import vector
 from igris_c_teleop.link.network.calibration_server import static_provider
-from igris_c_teleop.link.network.tcp_server import EnvelopeTcpServer
+from igris_c_teleop.link.network.tcp_server import DownlinkTcpServer
 from igris_c_teleop.link.pipeline.config import EncoderConfig
 from igris_c_teleop.link.pipeline.pump import StreamPump
 from igris_c_teleop.link.sources import Frame
@@ -67,19 +67,30 @@ class FakeSource:
         )
 
 
-class EnvelopeClient:
+class DownlinkClient:
+    """Reads downlink packets; the connection's Hello is checked and consumed on the first read."""
+
     def __init__(self, conn):
         self.conn = conn
         self.reader = RecordReader()
         self.pending = []
+        self.greeted = False
 
-    def next(self):
+    def _read(self):
         while not self.pending:
             chunk = self.conn.recv(65536)
             if not chunk:
                 raise ConnectionError("server closed")
             self.pending.extend(self.reader.feed(chunk))
-        return parse_envelope(self.pending.pop(0))
+        return parse_downlink(self.pending.pop(0))
+
+    def next(self):
+        if not self.greeted:
+            hello = self._read()
+            assert hello.kind is DownlinkKind.HELLO and hello.seq == 0
+            decode_hello(hello).check()
+            self.greeted = True
+        return self._read()
 
 
 @pytest.fixture(scope="module")
@@ -94,7 +105,7 @@ def _encoder_cfg():
 
 def test_pump_sends_calibration_then_state_and_keyframe_video(sw_available):
     source = FakeSource(count=6)
-    server = EnvelopeTcpServer(host="127.0.0.1", port=0)
+    server = DownlinkTcpServer(host="127.0.0.1", port=0)
     server.start()
     stop = threading.Event()
     cal = ideal.ideal_stereo_from_fovy(W // 2, H, 90.0, 14.0, 52.152)
@@ -119,35 +130,27 @@ def test_pump_sends_calibration_then_state_and_keyframe_video(sw_available):
     try:
         with socket.create_connection(("127.0.0.1", server.port), timeout=5.0) as conn:
             conn.settimeout(5.0)
-            client = EnvelopeClient(conn)
+            client = DownlinkClient(conn)
             thread.start()
             env = client.next()
-            assert env.kind is MessageKind.CALIBRATION
+            assert env.kind is DownlinkKind.CALIBRATION and env.seq == 1  # right after the Hello
             assert decode_calibration(env)["left"]["fx"] == pytest.approx(cal["left"]["fx"])
 
-            sig_env, state_env, video_env = client.next(), client.next(), client.next()
-            assert (sig_env.kind, state_env.kind, video_env.kind) == (
-                MessageKind.SIGNALS,
-                MessageKind.ROBOT_STATE,
-                MessageKind.VIDEO_FRAME,
-            )
-            assert sig_env.seq + 1 == state_env.seq and state_env.seq + 1 == video_env.seq
-            assert (
-                (sig_env.wall_ns, sig_env.sim_ns)
-                == (state_env.wall_ns, state_env.sim_ns)
-                == (video_env.wall_ns, video_env.sim_ns)
-            )
+            state_env, video_env = client.next(), client.next()
+            assert (state_env.kind, video_env.kind) == (DownlinkKind.STATE, DownlinkKind.VIDEO_FRAME)
+            assert state_env.seq + 1 == video_env.seq
+            assert (state_env.wall_ns, state_env.sim_ns) == (video_env.wall_ns, video_env.sim_ns)
             assert video_env.sim_ns > 0 and video_env.sim_ns % 1000 == 0 and video_env.wall_ns > T0
             frame = decode_video_frame(video_env)
             assert frame.is_key and (frame.width, frame.height) == (W, H)
             assert frame.data[:4] in (b"\x00\x00\x00\x01", b"\x00\x00\x01\x00")
-            state = decode_robot_state(state_env)
+            state, sig = decode_state(state_env)
             assert state.body_actual is not None and state.body_actual.stamp_ns == state_env.wall_ns
-            assert decode_signals(sig_env).source is SourceKind.MUJOCO
+            assert sig.source is SourceKind.MUJOCO
 
-            second = [client.next() for _ in range(3)]
-            assert [e.kind for e in second] == [MessageKind.SIGNALS, MessageKind.ROBOT_STATE, MessageKind.VIDEO_FRAME]
-            assert second[2].seq == video_env.seq + 3
+            second = [client.next() for _ in range(2)]
+            assert [e.kind for e in second] == [DownlinkKind.STATE, DownlinkKind.VIDEO_FRAME]
+            assert second[1].seq == video_env.seq + 2
     finally:
         stop.set()
         thread.join(timeout=5.0)
@@ -158,7 +161,7 @@ def test_pump_sends_calibration_then_state_and_keyframe_video(sw_available):
 
 def test_pump_drops_frames_while_no_client(sw_available):
     source = FakeSource(count=3)
-    server = EnvelopeTcpServer(host="127.0.0.1", port=0, send_calibration=False)
+    server = DownlinkTcpServer(host="127.0.0.1", port=0, send_calibration=False)
     server.start()
     stop = threading.Event()
     pump = StreamPump(source, server, encoder_cfg=_encoder_cfg(), read_timeout=0.01)
@@ -177,7 +180,7 @@ def test_pump_drops_frames_while_no_client(sw_available):
 
 def test_pump_sends_a_state_heartbeat_while_the_source_has_no_frames():
     source = FakeSource(count=0)
-    server = EnvelopeTcpServer(host="127.0.0.1", port=0, send_calibration=False)
+    server = DownlinkTcpServer(host="127.0.0.1", port=0, send_calibration=False)
     server.start()
     stop = threading.Event()
     ticks = []
@@ -200,18 +203,16 @@ def test_pump_sends_a_state_heartbeat_while_the_source_has_no_frames():
     try:
         with socket.create_connection(("127.0.0.1", server.port), timeout=5.0) as conn:
             conn.settimeout(5.0)
-            client = EnvelopeClient(conn)
+            client = DownlinkClient(conn)
             thread.start()
-            sig_env, state_env = client.next(), client.next()
-            assert (sig_env.kind, state_env.kind) == (MessageKind.SIGNALS, MessageKind.ROBOT_STATE)
-            assert sig_env.seq + 1 == state_env.seq and sig_env.wall_ns == state_env.wall_ns and sig_env.sim_ns == 0
-            sig = decode_signals(sig_env)
+            state_env = client.next()
+            assert state_env.kind is DownlinkKind.STATE and state_env.sim_ns == 0
+            state, sig = decode_state(state_env)
             assert sig.converging and sig.arm_hold_left and sig.source is SourceKind.ROBOT
-            assert sig.converge_progress == 0.0  # deprecated field, always 0 on the wire
-            assert decode_robot_state(state_env).body_actual is not None
+            assert state.body_actual is not None and state.body_actual.stamp_ns == state_env.wall_ns
             t0 = time.monotonic()
-            client.next()
-            client.next()  # a second heartbeat arrives on its own
+            second = client.next()  # a second heartbeat arrives on its own
+            assert second.kind is DownlinkKind.STATE and second.seq == state_env.seq + 1
             assert time.monotonic() - t0 < 2.0
     finally:
         stop.set()
@@ -222,7 +223,7 @@ def test_pump_sends_a_state_heartbeat_while_the_source_has_no_frames():
 
 def test_head_rgb_pump_sends_only_tagged_video_records(sw_available):
     source = FakeSource(count=4)
-    server = EnvelopeTcpServer(host="127.0.0.1", port=0, send_calibration=False)
+    server = DownlinkTcpServer(host="127.0.0.1", port=0, send_calibration=False)
     server.start()
     stop = threading.Event()
     pump = StreamPump(source, server, encoder_cfg=_encoder_cfg(), read_timeout=0.05, stream_id=VideoStream.HEAD_RGB)
@@ -231,7 +232,7 @@ def test_head_rgb_pump_sends_only_tagged_video_records(sw_available):
     try:
         with socket.create_connection(("127.0.0.1", server.port), timeout=5.0) as conn:
             conn.settimeout(5.0)
-            client = EnvelopeClient(conn)
+            client = DownlinkClient(conn)
             # The pump drops frames until the accept thread has attached the client;
             # with only 4 frames, start it once the server reports the connection.
             deadline = time.monotonic() + 5.0
@@ -240,7 +241,7 @@ def test_head_rgb_pump_sends_only_tagged_video_records(sw_available):
             assert server.client_connected
             thread.start()
             envs = [client.next() for _ in range(2)]
-            assert [e.kind for e in envs] == [MessageKind.VIDEO_FRAME] * 2
+            assert [e.kind for e in envs] == [DownlinkKind.VIDEO_FRAME] * 2
             frames = [decode_video_frame(e) for e in envs]
             assert all(f.stream_id is VideoStream.HEAD_RGB for f in frames)
             assert frames[0].is_key and (frames[0].width, frames[0].height) == (W, H)

@@ -2,23 +2,23 @@
 
 Three bare topics (the SDK ``ChannelFactory`` prefixes the namespace):
 
-* ``vr/controller`` (producer -> recorder): the VRS1 receiver (``igris_c_teleop``)
+* ``vr/controller`` (producer -> recorder): the uplink receiver (``igris_c_teleop``)
   relays the headset controller state and the headset-UI recording toggle
   counter so a recorder in another process (the hit-tasks Isaac bridge, a
   robot-side recorder) can act on it.
 * ``recording/state`` (recorder -> HUD): whether an episode recording is
-  active, read by the stream (``app/stream.py``) for ``Signals.recording`` on the 9100
+  active, read by the stream (``app/stream.py``) for ``LinkStatus.recording`` on the 9100
   downlink. Only the recorder knows this; the HUD must show the recorder's
   truth, not a count of button presses.
 * ``teleop/motion_feedback`` (producer -> HUD, 2.1): the teleop producer's reference
   shaping state (convergence ramp active, per-arm hold while the operator's
   bare hand is untracked), read by the stream for the
-  ``Signals.converging`` / ``arm_hold_*`` fields. Published every producer
+  ``TeleopFeedback.converging`` / ``arm_hold_*`` fields. Published every producer
   tick while the skeleton is connected; the HUD reads a stale sample as idle.
   The ``converge_progress`` axis is deprecated (2026-10-21): the layout keeps
   it so the tag does not change, but the stream no longer forwards it.
   Layout v2 appends ``converged_resume_count``, the producer's echo of the
-  headset's ``VRState.resume_count`` (``Signals.converged_resume_count``); the
+  headset's ``Control.resume_id`` (downlink ``TeleopFeedback.converged_resume_id``); the
   decoder still accepts v1 messages and reads the echo as 0 (none).
 
 ``Joy_`` (vendored ``sensor_msgs/Joy``: ``header``, ``axes[]`` float32,
@@ -44,13 +44,13 @@ CONTROLLER_FRAME_ID = "vr_link.controller.v1"
 RECORDING_STATE_FRAME_ID = "vr_link.recording.v1"
 
 # vr/controller buttons (int32).
-CONTROLLER_BUTTON_RECORD_TOGGLE_COUNT = 0  # VRState.record_toggle_count, relayed unchanged
+CONTROLLER_BUTTON_RECORD_TOGGLE_COUNT = 0  # uplink Control.record_toggle_count, relayed unchanged
 CONTROLLER_BUTTON_SESSION_ID = 1  # relay-side counter: +1 each time the headset (re)connects
-CONTROLLER_BUTTON_CONNECTED = 2  # 1 while the relay has fresh VRS1 records
+CONTROLLER_BUTTON_CONNECTED = 2  # 1 while the relay has fresh uplink records
 CONTROLLER_BUTTON_COUNT = 3
 
 # vr/controller axes (float32): one ControllerInput per hand, left then right,
-# in the VRS1 ControllerInput field order (thumbstick split into x, y).
+# in the uplink ControllerInput field order (thumbstick split into x, y).
 CONTROLLER_AXIS_FIELDS = (
     "trigger",
     "grip",
@@ -77,7 +77,7 @@ MOTION_FEEDBACK_FRAME_ID_V1 = "vr_link.motion_feedback.v1"  # still decoded: no 
 MOTION_FEEDBACK_BUTTON_CONVERGING = 0  # 1 while the convergence ramp shapes the reference
 MOTION_FEEDBACK_BUTTON_ARM_HOLD_LEFT = 1  # 1 while the left arm reference is held (hand untracked)
 MOTION_FEEDBACK_BUTTON_ARM_HOLD_RIGHT = 2
-MOTION_FEEDBACK_BUTTON_CONVERGED_RESUME_COUNT = 3  # v2: echo of VRState.resume_count, 0 = none
+MOTION_FEEDBACK_BUTTON_CONVERGED_RESUME_COUNT = 3  # v2: echo of the headset's resume id, 0 = none
 MOTION_FEEDBACK_BUTTON_COUNT = 4
 MOTION_FEEDBACK_V1_BUTTON_COUNT = 3
 MOTION_FEEDBACK_AXIS_CONVERGE_PROGRESS = 0  # 0..1; 1 when idle
@@ -119,7 +119,7 @@ class MotionFeedbackSample:
     arm_hold_left: bool = False
     arm_hold_right: bool = False
     stamp_ns: int = 0
-    # Echo of VRState.resume_count: id of the Resuming whose convergence finished; 0 = none.
+    # Echo of the headset's resume id (VRInputState.resume_count): id of the Resuming whose convergence finished; 0 = none.
     converged_resume_count: int = 0
 
 
@@ -141,7 +141,7 @@ def controller_axes(controller_input) -> Tuple[float, ...]:
 
 
 def controller_sample_from_vr_state(state, *, session_id: int, connected: bool, stamp_ns: int = 0) -> ControllerSample:
-    """Build the relay message from a decoded VRS1 ``VRInputState``."""
+    """Build the relay message from a decoded uplink record (``VRInputState``)."""
 
     return ControllerSample(
         record_toggle_count=int(state.record_toggle_count),
@@ -281,7 +281,7 @@ def decode_motion_feedback(
 class RecordToggleTracker:
     """Turn the relayed ``record_toggle_count`` into start/stop toggles.
 
-    VRS1 rule (README, "Recording toggle"): the receiver seeds ``last_seen``
+    Uplink rule (``vr_link_uplink.fbs``, ``Control.record_toggle_count``): the receiver seeds ``last_seen``
     from the first record of a connection and applies ``(new - last_seen) % 2``
     toggles on change, because newest-only sampling may skip records. Over DDS
     the TCP connection boundary is invisible to the consumer, so the relay

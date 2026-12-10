@@ -1,6 +1,6 @@
-"""``Calibration`` and ``CalibrationRequest`` messages.
+"""``Calibration`` message (the request for it is the uplink ``CalibrationRequest``, see :mod:`.uplink`).
 
-The mapping shape is the one :mod:`vr_link.calibration.schema` validates::
+The mapping shape is the one :mod:`..calibration.schema` validates::
 
     {"image_width": int, "image_height": int,
      "left":  {"fx","fy","cx","cy","k1","k2","k3","k4", "r": [9 floats]},
@@ -15,30 +15,30 @@ from typing import Any, Dict, Mapping
 
 import flatbuffers
 import numpy as np
-import vr_link_generated as _vr_link
+import vr_link_downlink_generated as _fb
 
 from ..calibration.schema import CAMERA_FIELDS, SIDES, validate_calibration
-from .envelope import DecodedEnvelope, MessageKind, finish_envelope, read_table
+from .downlink import DownlinkKind, DownlinkPacket, finish_downlink
 
 _ADDERS = {
-    "fx": _vr_link.CameraModelAddFx,
-    "fy": _vr_link.CameraModelAddFy,
-    "cx": _vr_link.CameraModelAddCx,
-    "cy": _vr_link.CameraModelAddCy,
-    "k1": _vr_link.CameraModelAddK1,
-    "k2": _vr_link.CameraModelAddK2,
-    "k3": _vr_link.CameraModelAddK3,
-    "k4": _vr_link.CameraModelAddK4,
+    "fx": _fb.CameraModelAddFx,
+    "fy": _fb.CameraModelAddFy,
+    "cx": _fb.CameraModelAddCx,
+    "cy": _fb.CameraModelAddCy,
+    "k1": _fb.CameraModelAddK1,
+    "k2": _fb.CameraModelAddK2,
+    "k3": _fb.CameraModelAddK3,
+    "k4": _fb.CameraModelAddK4,
 }
 
 
 def _build_camera(builder: flatbuffers.Builder, cam: Mapping[str, Any]) -> int:
     r = builder.CreateNumpyVector(np.asarray(cam["r"], dtype=np.float32))
-    _vr_link.CameraModelStart(builder)
+    _fb.CameraModelStart(builder)
     for key in CAMERA_FIELDS:
         _ADDERS[key](builder, float(cam[key]))
-    _vr_link.CameraModelAddR(builder, r)
-    return _vr_link.CameraModelEnd(builder)
+    _fb.CameraModelAddR(builder, r)
+    return _fb.CameraModelEnd(builder)
 
 
 def build_calibration_payload(cal: Mapping[str, Any], *, seq: int = 0, wall_ns: int = 0, sim_ns: int = 0) -> bytes:
@@ -46,20 +46,13 @@ def build_calibration_payload(cal: Mapping[str, Any], *, seq: int = 0, wall_ns: 
     builder = flatbuffers.Builder(512)
     left = _build_camera(builder, cal["left"])
     right = _build_camera(builder, cal["right"])
-    _vr_link.CalibrationStart(builder)
-    _vr_link.CalibrationAddImageWidth(builder, cal["image_width"])
-    _vr_link.CalibrationAddImageHeight(builder, cal["image_height"])
-    _vr_link.CalibrationAddLeft(builder, left)
-    _vr_link.CalibrationAddRight(builder, right)
-    body = _vr_link.CalibrationEnd(builder)
-    return finish_envelope(builder, body, _vr_link.Message.Calibration, seq=seq, wall_ns=wall_ns, sim_ns=sim_ns)
-
-
-def build_calibration_request_payload(*, seq: int = 0, wall_ns: int = 0) -> bytes:
-    builder = flatbuffers.Builder(32)
-    _vr_link.CalibrationRequestStart(builder)
-    body = _vr_link.CalibrationRequestEnd(builder)
-    return finish_envelope(builder, body, _vr_link.Message.CalibrationRequest, seq=seq, wall_ns=wall_ns)
+    _fb.CalibrationStart(builder)
+    _fb.CalibrationAddImageWidth(builder, cal["image_width"])
+    _fb.CalibrationAddImageHeight(builder, cal["image_height"])
+    _fb.CalibrationAddLeft(builder, left)
+    _fb.CalibrationAddRight(builder, right)
+    body = _fb.CalibrationEnd(builder)
+    return finish_downlink(builder, body, _fb.Message.Calibration, seq=seq, wall_ns=wall_ns, sim_ns=sim_ns)
 
 
 def _camera_to_dict(cam) -> Dict[str, Any]:
@@ -79,10 +72,10 @@ def _camera_to_dict(cam) -> Dict[str, Any]:
     return out
 
 
-def decode_calibration(env: DecodedEnvelope) -> Dict[str, Any]:
+def decode_calibration(packet: DownlinkPacket) -> Dict[str, Any]:
     """Decode to the validated mapping shape (raises CalibrationError on bad content)."""
 
-    cal = read_table(env, MessageKind.CALIBRATION, _vr_link.Calibration)
+    cal = packet.body(DownlinkKind.CALIBRATION, _fb.Calibration)
     raw = {"image_width": cal.ImageWidth(), "image_height": cal.ImageHeight()}
     for side, getter in zip(SIDES, (cal.Left, cal.Right)):
         raw[side] = _camera_to_dict(getter())

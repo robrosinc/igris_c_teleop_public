@@ -1,22 +1,25 @@
-"""VRL2 downlink server: one headset at a time, framed Envelopes in order.
+"""Downlink server (vr_link protocol 3): one headset at a time, framed packets in order.
 
 The PC is the TCP server and the headset connects (port 9100). Everything the
-headset needs arrives on this one socket as ``frame_payload(Envelope)``
+headset needs arrives on this one socket as ``frame_payload(Packet)``
 records:
 
+* ``Hello`` first on every connection (protocol version of this build);
 * ``Calibration`` once per connection, before the first other record;
-* per stereo video frame ``Signals`` -> ``RobotState`` -> ``VideoFrame``, all
-  with the same ``wall_ns``/``sim_ns`` and consecutive ``seq``;
-* optionally a second video stream (``VideoFrame.stream_id = HeadRgb``) whose
-  records interleave with the above and carry no state records.
+* per stereo video frame ``State`` -> ``VideoFrame`` with the same
+  ``wall_ns``/``sim_ns`` and consecutive ``seq``;
+* optionally a second video stream (``VideoFrame.stream = HeadRgb``) whose
+  records interleave with the above and carry no State record.
 
-Delivery rules (unchanged from the 1.x VSTR server): records queued while no
-client is attached are dropped; video records of a stream are dropped until
-that stream's first key frame of a connection; nothing is dropped mid-stream;
-a client that falls behind ``max_queue_bytes`` is disconnected. ``send_*``
-never block on the network - a writer thread drains the per-connection queue.
-The three records of a stereo frame are queued under one lock, so a head
-frame never lands between them.
+The headset sends nothing on this connection, so a headset of another protocol
+version is not detected here: it sees the mismatch in the ``Hello``.
+
+Delivery rules: records queued while no client is attached are dropped; video
+records of a stream are dropped until that stream's first key frame of a
+connection; nothing is dropped mid-stream; a client that falls behind
+``max_queue_bytes`` is disconnected. ``send_*`` never block on the network - a
+writer thread drains the per-connection queue. The two records of a stereo
+frame are queued under one lock, so a head frame never lands between them.
 """
 
 from __future__ import annotations
@@ -29,9 +32,11 @@ import threading
 from typing import Any, Dict, Mapping, Optional, Set
 
 from ..messages.calibration import build_calibration_payload
-from ..messages.envelope import VRL2_MAX_PAYLOAD_BYTES, frame_payload
-from ..messages.robot_state import RobotStateSample, build_robot_state_payload
-from ..messages.signals import SignalsSample, build_signals_payload
+from ..messages.downlink import build_hello_payload
+from ..messages.framing import DOWNLINK_MAX_PAYLOAD_BYTES, frame_payload
+from ..messages.robot_state import RobotStateSample
+from ..messages.signals import SignalsSample
+from ..messages.state import build_state_payload
 from ..messages.video import VideoStream, build_video_frame_payload
 from ..utils.clocks import wall_ns as now_wall_ns
 
@@ -41,8 +46,8 @@ _ACCEPT_POLL_SEC = 0.5
 _QUEUE_POLL_SEC = 0.5
 
 
-class EnvelopeTcpServer:
-    """Accepts one headset at a time and pushes VRL2 records to it."""
+class DownlinkTcpServer:
+    """Accepts one headset at a time and pushes downlink records to it."""
 
     def __init__(
         self,
@@ -86,9 +91,9 @@ class EnvelopeTcpServer:
         server.settimeout(_ACCEPT_POLL_SEC)
         self._port = server.getsockname()[1]  # resolves port 0 (tests)
         self._server_socket = server
-        self._thread = threading.Thread(target=self._run, name="vrl2-tcp-server", daemon=True)
+        self._thread = threading.Thread(target=self._run, name="downlink-tcp-server", daemon=True)
         self._thread.start()
-        logger.info("VRL2 downlink listening on %s:%d", self._host, self._port)
+        logger.info("Downlink listening on %s:%d", self._host, self._port)
 
     def stop(self) -> None:
         self._stop_requested.set()
@@ -97,7 +102,7 @@ class EnvelopeTcpServer:
         if self._server_socket is not None:
             self._server_socket.close()
 
-    def __enter__(self) -> "EnvelopeTcpServer":
+    def __enter__(self) -> "DownlinkTcpServer":
         self.start()
         return self
 
@@ -151,17 +156,18 @@ class EnvelopeTcpServer:
         signals: Optional[SignalsSample] = None,
         stream_id: int = VideoStream.EYES_STEREO,
     ) -> None:
-        """Queue [Calibration once] -> Signals -> RobotState -> VideoFrame for one frame of ``stream_id``.
+        """Queue [Calibration once] -> State -> VideoFrame for one frame of ``stream_id``.
 
-        State records belong to the stereo stream; callers pass none for a
-        secondary stream. Each stream is gated on its own first key frame.
+        The State record belongs to the stereo stream; callers pass neither
+        ``robot_state`` nor ``signals`` for a secondary stream. Each stream is
+        gated on its own first key frame.
         """
 
-        if len(access_unit) > VRL2_MAX_PAYLOAD_BYTES:
+        if len(access_unit) > DOWNLINK_MAX_PAYLOAD_BYTES:
             logger.warning(
                 "access unit %d bytes exceeds the %d-byte record limit; dropped",
                 len(access_unit),
-                VRL2_MAX_PAYLOAD_BYTES,
+                DOWNLINK_MAX_PAYLOAD_BYTES,
             )
             return
         stream_id = int(stream_id)
@@ -200,11 +206,11 @@ class EnvelopeTcpServer:
         robot_state: Optional[RobotStateSample] = None,
         signals: Optional[SignalsSample] = None,
     ) -> None:
-        """Queue [Calibration once] -> Signals -> RobotState without a video frame (state heartbeat).
+        """Queue [Calibration once] -> State without a video frame (state heartbeat).
 
         Used while the source delivers no frames (NO CAMERA targets, camera
         down): the headset still gets the HUD signals and the robot state. Not
-        gated on the first key frame (state records are self-contained).
+        gated on the first key frame (a State record is self-contained).
         """
 
         if robot_state is None and signals is None:
@@ -232,14 +238,11 @@ class EnvelopeTcpServer:
     def _enqueue_state_locked(
         self, wall_ns: int, sim_ns: int, robot_state: Optional[RobotStateSample], signals: Optional[SignalsSample]
     ) -> None:
-        if signals is not None:
-            self._enqueue_locked(
-                build_signals_payload(signals, seq=self._next_sequence_locked(), wall_ns=wall_ns, sim_ns=sim_ns)
-            )
-        if robot_state is not None:
-            self._enqueue_locked(
-                build_robot_state_payload(robot_state, seq=self._next_sequence_locked(), wall_ns=wall_ns, sim_ns=sim_ns)
-            )
+        if robot_state is None and signals is None:
+            return
+        self._enqueue_locked(
+            build_state_payload(robot_state, signals, seq=self._next_sequence_locked(), wall_ns=wall_ns, sim_ns=sim_ns)
+        )
 
     def _next_sequence_locked(self) -> int:
         sequence = self._sequence
@@ -254,7 +257,7 @@ class EnvelopeTcpServer:
         self._queued_bytes += len(record)
 
     def _attach_client(self) -> None:
-        """Fresh per-connection state: new queue, seq 0, every known stream owes an IDR."""
+        """Fresh per-connection state: new queue, Hello as seq 0, every known stream owes an IDR."""
 
         with self._lock:
             self._queue = queue.Queue()
@@ -265,6 +268,7 @@ class EnvelopeTcpServer:
             self._connected = True
             self.connections += 1
             self._keyframe_pending = set(self._known_streams)
+            self._enqueue_locked(build_hello_payload(seq=self._next_sequence_locked(), wall_ns=now_wall_ns()))
 
     def _detach_client(self) -> None:
         with self._lock:

@@ -1,11 +1,14 @@
 """Calibration request server (port 9101) and the providers that feed it.
 
-Protocol (Unreal ``ASettingPawn::RequestCalibration``): the headset connects,
-sends one framed ``Envelope(CalibrationRequest)`` and reads one framed
-``Envelope(Calibration)`` until the server closes the connection. One
-request per connection. Any other framed record, or none at all within
-``request_timeout``, is answered anyway (logged), so a plain connect also
-works as a request.
+Protocol (vr_link protocol 3; Unreal ``ASettingPawn::RequestCalibration``): the
+headset connects, sends a framed uplink ``Hello`` and ``CalibrationRequest``
+and reads a framed downlink ``Hello`` and ``Calibration`` until the server
+closes the connection. One request per connection. A ``Hello`` without a
+request, or no parsable record at all within ``request_timeout``, is answered
+anyway (logged), so a plain connect also works as a request. A headset of
+another protocol version (``Hello`` with another major, a first record that is
+not a ``Hello``, protocol 2 framing) gets no reply: the error is logged and the
+connection closed.
 
 The payload comes from a *provider*, a zero-argument callable returning the
 calibration mapping, evaluated on every request so simulators can answer
@@ -25,8 +28,16 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Mapping, Optional, Union
 
 from ..calibration.schema import CalibrationError, validate_calibration
-from ..messages.calibration import build_calibration_payload, build_calibration_request_payload, decode_calibration
-from ..messages.envelope import VRL2_HEADER_SIZE, FramingError, MessageKind, RecordReader, frame_payload, parse_envelope
+from ..messages.calibration import build_calibration_payload, decode_calibration
+from ..messages.downlink import DownlinkKind, build_hello_payload, decode_hello, parse_downlink
+from ..messages.framing import HEADER_SIZE, PROTOCOL_MAJOR, FramingError, ProtocolMismatch, RecordReader, frame_payload
+from ..messages.uplink import (
+    UplinkKind,
+    build_calibration_request_payload,
+    build_uplink_hello_payload,
+    decode_uplink_hello,
+    parse_uplink,
+)
 from ..utils.clocks import wall_ns
 
 logger = logging.getLogger(__name__)
@@ -122,7 +133,7 @@ def json_file_provider(
 
 
 class CalibrationServer:
-    """Answers ``Envelope(CalibrationRequest)`` on ``host:port`` from a daemon thread."""
+    """Answers a ``CalibrationRequest`` on ``host:port`` from a daemon thread."""
 
     def __init__(
         self,
@@ -194,15 +205,18 @@ class CalibrationServer:
                 conn.close()
 
     def _serve_one(self, conn: socket.socket, addr) -> None:
-        kind = self._read_request(conn)
-        if kind is not MessageKind.CALIBRATION_REQUEST:
-            logger.warning(
-                "Calibration: no CalibrationRequest from %s (got %s); responding anyway",
-                addr[0],
-                kind.name if kind else "nothing",
-            )
         try:
-            payload = build_calibration_payload(self._provider(), seq=0, wall_ns=wall_ns())
+            requested = self._read_request(conn)
+        except ProtocolMismatch as error:
+            self.failed_count += 1
+            logger.error("Calibration: request from %s refused: %s", addr[0], error)
+            return
+        if not requested:
+            logger.warning("Calibration: no CalibrationRequest from %s; responding anyway", addr[0])
+        try:
+            now = wall_ns()
+            hello = build_hello_payload(seq=0, wall_ns=now)
+            payload = build_calibration_payload(self._provider(), seq=1, wall_ns=now)
         except CalibrationError as error:
             self.failed_count += 1
             logger.warning("Calibration: no payload for %s: %s", addr[0], error)
@@ -211,7 +225,7 @@ class CalibrationServer:
             self.failed_count += 1
             logger.exception("Calibration: provider failed for %s", addr[0])
             return
-        record = frame_payload(payload)
+        record = frame_payload(hello) + frame_payload(payload)
         try:
             conn.sendall(record)
         except OSError as error:
@@ -221,12 +235,18 @@ class CalibrationServer:
         self.served_count += 1
         logger.info("Sent calibration (%d bytes) to %s:%d", len(record), addr[0], addr[1])
 
-    def _read_request(self, conn: socket.socket) -> Optional[MessageKind]:
-        """Read one framed record (lenient); None when nothing parsable arrived in time."""
+    def _read_request(self, conn: socket.socket) -> bool:
+        """Read the Hello and the CalibrationRequest (lenient about a missing request).
+
+        True when a CalibrationRequest arrived, False when nothing parsable
+        arrived in time or the client stopped after its Hello. Raises
+        :class:`ProtocolMismatch` for a client of another protocol version.
+        """
 
         conn.settimeout(self._request_timeout)
         reader = RecordReader(max_payload_bytes=_REQUEST_MAX_BYTES)
         received = 0
+        greeted = False
         try:
             while received < _REQUEST_MAX_BYTES:
                 chunk = conn.recv(_RECV_CHUNK)
@@ -234,32 +254,56 @@ class CalibrationServer:
                     break
                 received += len(chunk)
                 records = reader.feed(chunk)
-                if records:
-                    return parse_envelope(records[0]).kind
-                if reader.framing_errors and reader.pending_bytes < VRL2_HEADER_SIZE:
-                    return None  # garbage (e.g. a 1.x text request); do not wait for more
+                if reader.legacy_magic is not None:
+                    raise ProtocolMismatch(
+                        f"protocol 2 record ({reader.legacy_magic}); this side needs protocol {PROTOCOL_MAJOR} "
+                        "(update the headset app)"
+                    )
+                for record in records:
+                    packet = parse_uplink(record)
+                    if not greeted:
+                        if packet.kind is not UplinkKind.HELLO:
+                            raise ProtocolMismatch(f"the first record is {packet.kind.name}, not a Hello")
+                        decode_uplink_hello(packet).check()
+                        greeted = True
+                    elif packet.kind is UplinkKind.CALIBRATION_REQUEST:
+                        return True
+                if reader.framing_errors and reader.pending_bytes < HEADER_SIZE:
+                    return False  # garbage (e.g. a text request); do not wait for more
         except socket.timeout:
             pass
+        except ProtocolMismatch:
+            raise
         except FramingError as error:
             logger.warning("Calibration: unparsable request: %s", error)
         except OSError as error:
             logger.warning("Calibration: request read failed: %s", error)
-        return None
+        return False
 
 
 def request_calibration(host: str, port: int, *, timeout: float = 5.0) -> Dict[str, Any]:
-    """Client side of the protocol (tests, diagnostics): returns the decoded calibration mapping."""
+    """Client side of the protocol (tests, diagnostics): returns the decoded calibration mapping.
+
+    Raises :class:`ProtocolMismatch` when the server's Hello carries another protocol version.
+    """
 
     with socket.create_connection((host, port), timeout=timeout) as conn:
-        conn.sendall(frame_payload(build_calibration_request_payload(seq=0, wall_ns=wall_ns())))
+        conn.sendall(
+            frame_payload(build_uplink_hello_payload(seq=0)) + frame_payload(build_calibration_request_payload(seq=1))
+        )
         reader = RecordReader()
+        greeted = False
         while True:
             chunk = conn.recv(65536)
             if not chunk:
                 break
-            records = reader.feed(chunk)
-            if records:
-                return decode_calibration(parse_envelope(records[0]))
+            for record in reader.feed(chunk):
+                packet = parse_downlink(record)
+                if not greeted:
+                    decode_hello(packet).check()
+                    greeted = True
+                elif packet.kind is DownlinkKind.CALIBRATION:
+                    return decode_calibration(packet)
     raise CalibrationError("calibration server closed the connection without a reply")
 
 

@@ -268,13 +268,13 @@ def test_motion_feedback_subscriber_reports_stale_as_idle_and_feeds_signals(fake
         SignalsProvider(spec)  # dds motion_feedback needs the subscriber
     provider = SignalsProvider(spec, motion_feedback=subscriber)
     idle = provider.sample()
-    assert not idle.converging and idle.converge_progress == 0.0 and not idle.arm_hold_left and not idle.arm_hold_right
+    assert not idle.converging and not idle.arm_hold_left and not idle.arm_hold_right
     publisher.publish(MotionFeedbackSample(converging=True, converge_progress=0.6, arm_hold_right=True))
     sample = provider.sample()
     assert sample.converging and sample.arm_hold_right and sample.source is SourceKind.ROBOT
-    assert sample.converge_progress == 0.0  # deprecated: the producer's progress is not forwarded to the headset
+    assert not hasattr(sample, "converge_progress")  # the producer's progress is not forwarded to the headset
     publisher.publish(MotionFeedbackSample(converging=False, converge_progress=1.0))
-    assert not provider.sample().converging and provider.sample().converge_progress == 0.0
+    assert not provider.sample().converging
     # The resume acknowledgement is forwarded unchanged and drops to 0 (none) when the feedback goes stale.
     assert provider.sample().converged_resume_count == 0
     publisher.publish(MotionFeedbackSample(converged_resume_count=77))

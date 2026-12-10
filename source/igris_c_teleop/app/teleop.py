@@ -7,7 +7,7 @@ Starts two child processes of this pixi env with one DDS namespace/domain for bo
      ``targets.<name>`` block of the packaged ``link/configs/stream.yaml``: robot -> measured
      calibration from ``<repo>/data/calibration``, mujoco / isaac -> the simulator's ideal
      camera model.
-  2. the producer retargets the VRS1 uplink on port 9102 and publishes over SDK DDS.
+  2. the producer retargets the headset uplink on port 9102 and publishes over SDK DDS.
      Every argument this launcher does not know is passed to it unchanged (``--measure_fps``,
      ``--finger_source``, ...).
   3. with ``--record``, the recorder (``igris_c_teleop.app.recorder``): it stores what the robot

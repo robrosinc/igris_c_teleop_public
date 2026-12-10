@@ -1,54 +1,69 @@
-"""EnvelopeTcpServer: record order, calibration-once, keyframe gate."""
-
-import queue
+"""DownlinkTcpServer: Hello first, record order, calibration-once, keyframe gate."""
 
 import numpy as np
 
 from igris_c_teleop.link.calibration import ideal
 from igris_c_teleop.link.messages import (
-    MessageKind,
+    PROTOCOL_MAJOR,
+    DownlinkKind,
     RecordReader,
     RobotStateSample,
     SignalsSample,
     SourceKind,
     VideoStream,
     decode_calibration,
+    decode_hello,
+    decode_state,
     decode_video_frame,
-    parse_envelope,
+    parse_downlink,
 )
 from igris_c_teleop.link.messages.robot_state import vector
-from igris_c_teleop.link.network.tcp_server import EnvelopeTcpServer
+from igris_c_teleop.link.network.tcp_server import DownlinkTcpServer
 
 CAL = ideal.ideal_stereo_from_fovy(320, 240, 90.0, 14.0, 52.152)
 
 
-def _attached_server(**kwargs) -> EnvelopeTcpServer:
-    server = EnvelopeTcpServer(**kwargs)
-    server._queue = queue.Queue()  # simulate an attached client without sockets
+def _attached_server(**kwargs) -> DownlinkTcpServer:
+    server = DownlinkTcpServer(**kwargs)
+    server._attach_client()  # simulate an attached client without sockets
     return server
 
 
-def _drain(server):
+def _drain(server, *, keep_hello: bool = False):
     reader = RecordReader()
     out = []
     while not server._queue.empty():
-        out.extend(parse_envelope(p) for p in reader.feed(server._queue.get_nowait()))
+        out.extend(parse_downlink(p) for p in reader.feed(server._queue.get_nowait()))
+    if not keep_hello:
+        assert out and out[0].kind is DownlinkKind.HELLO and out[0].seq == 0
+        out = out[1:]
     return out
+
+
+def test_hello_is_the_first_record_of_every_connection():
+    server = _attached_server(send_calibration=False)
+    server.send_state(wall_ns=1, signals=SignalsSample())
+    packets = _drain(server, keep_hello=True)
+    assert [p.kind for p in packets] == [DownlinkKind.HELLO, DownlinkKind.STATE]
+    assert decode_hello(packets[0]).check().protocol_major == PROTOCOL_MAJOR
+    server._attach_client()  # the next headset gets its own Hello, seq restarts
+    packets = _drain(server, keep_hello=True)
+    assert [(p.kind, p.seq) for p in packets] == [(DownlinkKind.HELLO, 0)]
 
 
 def test_non_key_video_is_dropped_until_the_first_keyframe():
     server = _attached_server(send_calibration=False)
     server.send_video(b"delta", is_key=False, width=64, height=48, wall_ns=1, sim_ns=0)
-    assert server._queue.empty()
+    assert _drain(server) == []
     server.send_video(b"key", is_key=True, width=64, height=48, wall_ns=2, sim_ns=0)
     server.send_video(b"delta2", is_key=False, width=64, height=48, wall_ns=3, sim_ns=0)
-    envs = _drain(server)
-    assert [e.kind for e in envs] == [MessageKind.VIDEO_FRAME] * 2
+    envs = _drain(server, keep_hello=True)
+    assert [e.kind for e in envs] == [DownlinkKind.VIDEO_FRAME] * 2
     assert [decode_video_frame(e).data for e in envs] == [b"key", b"delta2"]
-    assert [e.seq for e in envs] == [0, 1]
+    assert [e.seq for e in envs] == [1, 2]
 
 
-def test_calibration_once_then_signals_robot_state_video_share_stamps():
+def test_calibration_once_then_state_and_video_share_stamps():
     server = _attached_server()
     server.set_calibration(CAL)
     state = RobotStateSample(body_actual=vector(np.zeros(31), 77))
@@ -59,23 +74,22 @@ def test_calibration_once_then_signals_robot_state_video_share_stamps():
     envs = _drain(server)
     kinds = [e.kind for e in envs]
     assert kinds == [
-        MessageKind.CALIBRATION,
-        MessageKind.SIGNALS,
-        MessageKind.ROBOT_STATE,
-        MessageKind.VIDEO_FRAME,
-        MessageKind.SIGNALS,
-        MessageKind.ROBOT_STATE,
-        MessageKind.VIDEO_FRAME,
+        DownlinkKind.CALIBRATION,
+        DownlinkKind.STATE,
+        DownlinkKind.VIDEO_FRAME,
+        DownlinkKind.STATE,
+        DownlinkKind.VIDEO_FRAME,
     ]
-    assert [e.seq for e in envs] == list(range(7))
+    assert [e.seq for e in envs] == list(range(1, 6))
     assert decode_calibration(envs[0])["image_width"] == 320
-    first = envs[1:4]
-    assert {(e.wall_ns, e.sim_ns) for e in first} == {(2_000_000_003, 42)}
-    assert {(e.wall_ns, e.sim_ns) for e in envs[4:]} == {(2_000_000_004, 43)}
+    assert {(e.wall_ns, e.sim_ns) for e in envs[1:3]} == {(2_000_000_003, 42)}
+    assert {(e.wall_ns, e.sim_ns) for e in envs[3:]} == {(2_000_000_004, 43)}
+    robot_state, signals = decode_state(envs[1])
+    assert robot_state.body_actual.stamp_ns == 77 and signals == sig
 
 
 def test_nothing_is_queued_without_a_client():
-    server = EnvelopeTcpServer(send_calibration=False)
+    server = DownlinkTcpServer(send_calibration=False)
     server.send_video(b"key", is_key=True, width=64, height=48, wall_ns=1, sim_ns=0, signals=SignalsSample())
     assert server._queue is None and not server.client_connected
 
@@ -102,15 +116,15 @@ def test_each_stream_waits_for_its_own_keyframe_and_head_frames_carry_no_state()
     envs = _drain(server)
     kinds = [e.kind for e in envs]
     assert kinds == [
-        MessageKind.SIGNALS,
-        MessageKind.VIDEO_FRAME,  # stereo frame with its state
-        MessageKind.VIDEO_FRAME,  # head key frame, no state
-        MessageKind.SIGNALS,
-        MessageKind.VIDEO_FRAME,
-        MessageKind.VIDEO_FRAME,
+        DownlinkKind.STATE,
+        DownlinkKind.VIDEO_FRAME,  # stereo frame with its state
+        DownlinkKind.VIDEO_FRAME,  # head key frame, no state
+        DownlinkKind.STATE,
+        DownlinkKind.VIDEO_FRAME,
+        DownlinkKind.VIDEO_FRAME,
     ]
-    assert [e.seq for e in envs] == list(range(6))
-    frames = [decode_video_frame(e) for e in envs if e.kind is MessageKind.VIDEO_FRAME]
+    assert [e.seq for e in envs] == list(range(1, 7))
+    frames = [decode_video_frame(e) for e in envs if e.kind is DownlinkKind.VIDEO_FRAME]
     assert [(f.stream_id, f.data) for f in frames] == [
         (VideoStream.EYES_STEREO, b"s-key"),
         (VideoStream.HEAD_RGB, b"h-key"),
@@ -121,7 +135,7 @@ def test_each_stream_waits_for_its_own_keyframe_and_head_frames_carry_no_state()
 
 
 def test_keyframe_requests_are_per_stream_and_renewed_per_connection():
-    server = EnvelopeTcpServer(send_calibration=False)
+    server = DownlinkTcpServer(send_calibration=False)
     assert not server.consume_keyframe_request()  # no client yet
     server._attach_client()
     assert server.consume_keyframe_request() and not server.consume_keyframe_request()
