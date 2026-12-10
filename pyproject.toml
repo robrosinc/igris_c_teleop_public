@@ -37,8 +37,8 @@ python = "3.12.*"
 pip = "*"
 numpy = ">=2.0"
 scipy = ">=1.13"
-# --- stream process (link/cli/stream.py: video + calibration, bounds copied from
-# vr_link's pyproject.toml). conda-forge ffmpeg behind PyAV carries libx264,
+# --- stream process (app/stream.py: video + calibration; bounds taken over from
+# vr_link 2.1). conda-forge ffmpeg behind PyAV carries libx264,
 # h264_nvenc, h264_vaapi, h264_qsv; OpenCV decodes the camera JPEG topic.
 av = ">=17.0.1,<18"
 opencv = ">=4.10,<5"
@@ -47,8 +47,8 @@ pyyaml = ">=6.0,<7"
 [tool.pixi.pypi-dependencies]
 # This repo and the vr_link submodule, installed editable. This package uses only the
 # generated FlatBuffers bindings of vr_link (protocol 3: vr_link_uplink_generated,
-# vr_link_downlink_generated; tools/convert_vrs1_recording.py also the protocol 2 module); the receiver, the
-# stream sender and the DDS helpers were moved into source/igris_c_teleop/link.
+# vr_link_downlink_generated), which is all the submodule ships since 3.0.0; the receiver, the
+# stream sender and the DDS helpers live in source/igris_c_teleop/link.
 igris_c_teleop = { path = ".", editable = true }
 vr-link = { path = "thirdparty/vr_link", editable = true }
 # igris_c_sdk pybind binding (CycloneDDS statically linked), the release wheel of the public

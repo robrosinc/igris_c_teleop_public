@@ -3773,12 +3773,6 @@ packages:
   name: vr-link
   requires_dist:
   - flatbuffers>=24,<26
-  - numpy>=1.24
-  - av>=13,<18 ; extra == 'video'
-  - pyyaml>=6 ; extra == 'yaml'
-  - opencv-python-headless>=4.8 ; extra == 'calibration'
-  - pyyaml>=6 ; extra == 'calibration'
-  - pytest>=8 ; extra == 'dev'
   requires_python: '>=3.9'
 - pypi: direct+https://github.com/robrosinc/igris_c_sdk_public/raw/v2.1.1/dist/igris_c_sdk-2.1.1-py3-none-any.whl
   name: igris-c-sdk

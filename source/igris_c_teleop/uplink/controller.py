@@ -55,7 +55,7 @@ class ConnectionSessions:
 
     The relayed ``record_toggle_count`` restarts when the headset reconnects.
     Recorders re-seed their parity rule when ``session_id`` changes
-    (``vr_link.messages.teleop_dds.RecordToggleTracker``), so each lost ->
+    (``link.messages.teleop_dds.RecordToggleTracker``), so each lost ->
     connected transition must produce a new id. Starts at 0 (never connected).
     """
 

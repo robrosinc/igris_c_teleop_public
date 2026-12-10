@@ -1,4 +1,4 @@
-"""Stamped DDS subscriptions feeding :class:`~vr_link.utils.time_sync.StampedRingBuffer`.
+"""Stamped DDS subscriptions feeding :class:`~igris_c_teleop.link.utils.time_sync.StampedRingBuffer`.
 
 The SDK invokes callbacks on the CycloneDDS delivery thread with a loaned
 sample. :class:`StampedSubscription` copies what it needs (stamp + a float32

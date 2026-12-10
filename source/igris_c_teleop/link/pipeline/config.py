@@ -79,8 +79,8 @@ def data_root() -> Path:
     """Root of machine-local data: ``$VR_LINK_DATA_DIR`` > ``<checkout>/data`` > ``~/.vr_link``.
 
     The checkout is detected by walking up from the package directory to a
-    ``pyproject.toml`` (an editable install, which is also how host repositories
-    install their vr_link submodule); a wheel install has none.
+    ``pyproject.toml`` (an editable install, the way this repository's pixi env
+    installs the package); a wheel install has none.
     """
 
     env = os.environ.get(DATA_DIR_ENV)

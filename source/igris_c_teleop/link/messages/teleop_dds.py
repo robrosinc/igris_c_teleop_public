@@ -29,7 +29,7 @@ same topic name is ignored rather than misread. Layout changes append fields
 and bump the tag; decoders accept longer vectors and reject shorter ones.
 
 This module has no SDK dependency: it works on plain lists so producers,
-consumers and tests share one encoding. :mod:`vr_link.network.dds.teleop`
+consumers and tests share one encoding. :mod:`igris_c_teleop.link.network.dds.teleop`
 wraps it in SDK publishers and subscribers.
 """
 
@@ -124,7 +124,7 @@ class MotionFeedbackSample:
 
 
 def controller_axes(controller_input) -> Tuple[float, ...]:
-    """``vr_link.types.ControllerInput`` (or any object with its attributes) -> 7 axes."""
+    """``igris_c_teleop.link.types.ControllerInput`` (or any object with its attributes) -> 7 axes."""
 
     thumbstick = tuple(controller_input.thumbstick)
     if len(thumbstick) != 2:

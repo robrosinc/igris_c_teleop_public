@@ -2,8 +2,9 @@
 
 A recording is the byte stream of the uplink connection (port 9102) saved to
 a file: framed ``robros.vr.uplink.Packet`` records of vr_link protocol 3.
-Recordings of protocol 2 (``.vrs1``) are converted once with
-``tools/convert_vrs1_recording.py``.
+Recordings of protocol 2 (``.vrs1``) are refused; their converter
+(``tools/convert_vrs1_recording.py``) was removed together with the protocol 2
+binding in vr_link 3.0.0 and exists only in the git history.
 """
 
 from __future__ import annotations
@@ -35,7 +36,8 @@ def iter_operator_payloads(data: bytes) -> Iterator[bytes]:
     payloads = reader.feed(data)
     if reader.legacy_magic is not None:
         raise ValueError(
-            f"protocol 2 recording ({reader.legacy_magic} records); convert it with tools/convert_vrs1_recording.py"
+            f"protocol 2 recording ({reader.legacy_magic} records) is not supported; "
+            "its converter was removed with vr_link 3.0.0 (git history: tools/convert_vrs1_recording.py)"
         )
     for payload in payloads:
         try:

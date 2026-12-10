@@ -5,9 +5,7 @@ gmr/refstate or lowcmd for the reference group, the camera image topic). :mod:`.
 topics (``vr/controller``, ``recording/state``) as ``Joy_`` publishers and
 subscribers that any process holding an SDK participant can host. Robot
 control topics (lowcmd, handcmd, services) are never written here. The SDK
-Python binding is not on PyPI and vr_link does not vendor it (2.1): the host
-repository that runs vr_link (igris_c_gmr, hit-tasks) builds the wheel from
-its own ``igris_c_sdk`` submodule pin and installs it into the shared env, or
+Python binding is the release wheel this repository's pixi env installs, or
 ``IGRIS_C_SDK_ROOT`` points at a checkout. Nothing in this package imports it
 at module load.
 """

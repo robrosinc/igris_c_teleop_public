@@ -130,8 +130,7 @@ Variants:
 - **Recording playback.** `pixi run --locked replay -- path/to/recording.vrl3`
   plays back the pose on loopback in namespace `igris_c_replay`. It publishes
   reference frames only. A recording is the byte stream of the headset's uplink connection
-  (port 9102). A recording made before protocol 3 (`.vrs1`) is converted once:
-  `pixi run python tools/convert_vrs1_recording.py <in>.vrs1 <out>.vrl3`.
+  (port 9102). A recording made before protocol 3 (`.vrs1`) is refused.
 - **Protocol version.** The headset app and this repo must use the same `vr_link` protocol
   major version (3). On a mismatch the receiving side logs an error and closes the connection.
 - **Viewer.** The producer opens a MuJoCo window when a display is available.

@@ -51,8 +51,7 @@ Reference-only playback
   Use --reference_only with --replay to publish poses without hand,
   walking, or mode commands. The replay task sets up a loopback namespace.
      pixi run --locked replay -- path/to/recording.vrl3
-  A protocol 2 recording (.vrs1) is converted once with
-  tools/convert_vrs1_recording.py.
+  A protocol 2 recording (.vrs1) is refused.
 """
 
 from __future__ import annotations

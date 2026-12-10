@@ -3,7 +3,7 @@
 One ``tick`` per recorder period:
 
 * the newest ``vr/controller`` sample (headset record toggle counter, relayed by the producer) goes
-  through vr_link's ``RecordToggleTracker``; one toggle starts a recording or ends the open one;
+  through ``link.messages.teleop_dds.RecordToggleTracker``; one toggle starts a recording or ends the open one;
 * while a recording is open, one row with the newest robot state and the camera frames that arrived
   since the last tick is handed to the writer (never blocking);
 * ``recording/state`` is published on every change and once per ``state_period_s``, which is what
@@ -67,8 +67,8 @@ class RecorderSession:
         *,
         config: RecorderConfig,
         topics: Any,  # dds.robot_topics.RobotTopics
-        controller: Any,  # vr_link ControllerStateSubscriber: latest() -> (sample, received monotonic), count
-        publisher: Any,  # vr_link RecordingStatePublisher: publish(RecordingStateSample)
+        controller: Any,  # link ControllerStateSubscriber: latest() -> (sample, received monotonic), count
+        publisher: Any,  # link RecordingStatePublisher: publish(RecordingStateSample)
         selection: CameraSelection,
         meta: Mapping[str, Any] | None = None,
         clock: Callable[[], float] = time.monotonic,
