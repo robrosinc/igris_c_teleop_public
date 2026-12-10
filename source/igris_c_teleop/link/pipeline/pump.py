@@ -1,10 +1,9 @@
-"""Frame source -> H.264 encoder -> VSTR server loop for the standalone senders.
+"""Camera source -> H.264 encoder -> downlink server loop of the stream process.
 
-The pump owns the blocking loop the legacy ``camera_tcp_stream.py`` scripts
-ran per connection; the connection handling itself is the non-blocking
-:class:`vr_link.network.tcp_server.EnvelopeTcpServer`, so every
-runner, so all senders queue records the same way, drop delta frames until a
-new headset's first IDR, and disconnect a receiver that falls too far behind.
+The pump owns the blocking loop; the connection handling itself is the
+non-blocking :class:`..network.tcp_server.EnvelopeTcpServer`, which queues
+records, drops delta frames until a new headset's first IDR, and disconnects
+a receiver that falls too far behind.
 
 Per frame: skip while no headset is connected (the source keeps draining),
 honour a keyframe request from a fresh connection, optionally pace to
@@ -24,7 +23,7 @@ MuJoCo segment fix the size at runtime) and recreated if the size changes.
 no calibration or state providers, so only its video records go out.
 When a calibration provider is given, its value is handed to the server as
 the once-per-connection in-band ``Calibration`` record. ``robot_state`` and
-``signals`` are per-frame providers (see :mod:`vr_link.pipeline.robot_state`)
+``signals`` are per-frame providers (see :mod:`.robot_state`)
 whose results ride along with each video frame.
 """
 
@@ -39,7 +38,8 @@ from ..calibration.schema import CalibrationError
 from ..network.calibration_server import CalibrationProvider
 from .config import EncoderConfig
 from ..video.encoder import H264Encoder
-from ..sources import Frame, FrameSource
+from ..sources import Frame
+from ..sources.dds_camera import DdsCameraSource
 from ..messages.robot_state import RobotStateSample
 from ..messages.video import VideoStream
 from ..messages.signals import SignalsSample
@@ -60,11 +60,14 @@ DEFAULT_STATE_HEARTBEAT_HZ = 10.0
 
 
 class StreamPump:
-    """Drives one :class:`FrameSource` into one :class:`EnvelopeTcpServer`."""
+    """Drives one camera source into one :class:`EnvelopeTcpServer`.
+
+    ``source`` needs ``open()``, ``close()`` and ``read(timeout) -> Optional[Frame]``.
+    """
 
     def __init__(
         self,
-        source: FrameSource,
+        source: DdsCameraSource,
         server: EnvelopeTcpServer,
         *,
         encoder_cfg: EncoderConfig,
@@ -119,7 +122,10 @@ class StreamPump:
         if not self._heartbeat_enabled() or not self.server.client_connected:
             return
         now = time.monotonic()
-        if self._last_heartbeat_monotonic is not None and now - self._last_heartbeat_monotonic < 1.0 / self.state_heartbeat_hz:
+        if (
+            self._last_heartbeat_monotonic is not None
+            and now - self._last_heartbeat_monotonic < 1.0 / self.state_heartbeat_hz
+        ):
             return
         self._last_heartbeat_monotonic = now
         wall_ns = time.time_ns()
@@ -212,7 +218,13 @@ class StreamPump:
                     )
                     state, sig = None, None  # one state record per frame even if the encoder returns several units
                     if self.verbose:
-                        logger.info("%s frame=%d %s bytes=%7d", self.label, frame.index, "KEY" if unit.is_key else "   ", len(unit.data))
+                        logger.info(
+                            "%s frame=%d %s bytes=%7d",
+                            self.label,
+                            frame.index,
+                            "KEY" if unit.is_key else "   ",
+                            len(unit.data),
+                        )
                 self._last_sent_ns = frame.capture_ns
                 self.frames_sent += 1
 

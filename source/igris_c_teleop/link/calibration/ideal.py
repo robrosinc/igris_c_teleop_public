@@ -9,8 +9,8 @@ camera model instead of a checkerboard run. Two entry points:
 * :func:`ideal_stereo_from_intrinsics` - from live camera objects: per-eye
   intrinsic matrix and camera-to-world orientation in the OpenCV/ROS optical
   convention (+X right, +Y down, +Z forward). Isaac Sim's ``quat_w_ros`` is
-  exactly that. :func:`ideal_stereo_from_metadata` adapts the MuJoCo camera
-  convention (+X right, +Y up, -Z forward) published in the vision SHM header.
+  exactly that. :data:`MUJOCO_CAM_TO_OPENCV` converts from the MuJoCo camera
+  convention (+X right, +Y up, -Z forward).
 
 Both emit the tan-series fisheye coefficients (:data:`TAN_SERIES_K`) so the
 receiver's fisheye shader reproduces a pinhole projection, and the OpenCV
@@ -248,20 +248,6 @@ def ideal_stereo_fisheye_from_focal(
     }
 
 
-def ideal_stereo_from_metadata(meta) -> Dict[str, object]:
-    """Calibration dict from :class:`vr_link.sources.StereoCameraMetadata` (MuJoCo axes)."""
-
-    if meta.eye_width <= 0 or meta.eye_height <= 0:
-        raise ValueError("camera metadata has no eye size")
-    left_k = intrinsics_from_fovy(meta.eye_width, meta.eye_height, meta.left_fovy_deg)
-    right_k = intrinsics_from_fovy(meta.eye_width, meta.eye_height, meta.right_fovy_deg)
-    left_r = quat_wxyz_to_matrix(meta.left_quat_wxyz) @ MUJOCO_CAM_TO_OPENCV
-    right_r = quat_wxyz_to_matrix(meta.right_quat_wxyz) @ MUJOCO_CAM_TO_OPENCV
-    cal = ideal_stereo_from_intrinsics(meta.eye_width, meta.eye_height, left_k, right_k, left_r, right_r)
-    cal["baseline_mm"] = float(meta.baseline_m) * 1000.0
-    return cal
-
-
 def flatten_sides(cal: Dict[str, object]) -> Dict[str, float]:
     """``{left_fx: ..., left_r00: ..., right_...}`` view used by the flat YAML format."""
 
@@ -281,7 +267,6 @@ __all__ = [
     "ideal_stereo_fisheye_from_focal",
     "ideal_stereo_from_fovy",
     "ideal_stereo_from_intrinsics",
-    "ideal_stereo_from_metadata",
     "intrinsics_from_fovy",
     "matrix_to_quat_wxyz",
     "quat_slerp",

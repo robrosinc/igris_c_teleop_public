@@ -1,11 +1,12 @@
-"""``vr-link-capture-checkerboard``: save SBS checkerboard shots for stereo calibration.
+"""Save SBS checkerboard shots for stereo calibration: ``pixi run python tools/capture_checkerboard.py``.
 
-Frames come from the USB eyes_stereo camera (``--source usb``) or from the
-robot's DDS JPEG topic (``--source dds``, needs igris_c_sdk). Both halves are
-checked for the checkerboard live; a shot is saved manually (Space/Enter) or
-automatically (A toggles) into ``<output-dir>/<yymmdd_HHMMSS>/NNNN_sbs.png``
-together with ``capture_metadata.json``. Frames are saved as-is so the
-calibration sees faithful pixels.
+Frames come from the USB eyes_stereo camera (``camera`` section of
+``calibration_tools.yaml``), so the tool runs on the machine the camera is
+plugged into. Both halves are checked for the checkerboard live; a shot is
+saved manually (Space/Enter) or automatically (A toggles) into
+``<output-dir>/<yymmdd_HHMMSS>/NNNN_sbs.png`` together with
+``capture_metadata.json``. Frames are saved as-is so the calibration sees
+faithful pixels.
 """
 
 from __future__ import annotations
@@ -16,7 +17,16 @@ from datetime import datetime
 from pathlib import Path
 from typing import Optional, Sequence
 
-from ._common import camera_api_from_config, default_captures_root, detect_checkerboard, load_tools_config, put_label, save_frame, split_sbs, write_metadata
+from _common import (
+    camera_api_from_config,
+    default_captures_root,
+    detect_checkerboard,
+    load_tools_config,
+    put_label,
+    save_frame,
+    split_sbs,
+    write_metadata,
+)
 
 
 class _UsbCapture:
@@ -48,41 +58,17 @@ class _UsbCapture:
         self.cap.release()
 
 
-class _DdsCapture:
-    def __init__(self, dds_config: dict, args: argparse.Namespace, base_dir: Path) -> None:
-        from ..network.dds import DdsChannel, resolve_config_uri
-        from ..sources.dds_camera import DEFAULT_DDS_CAMERA_TOPIC, DdsCameraSource
-
-        domain_id = args.domain_id if args.domain_id is not None else int(dds_config.get("domain_id", 0))
-        namespace = args.namespace if args.namespace is not None else str(dds_config.get("namespace", ""))
-        topic = args.topic if args.topic is not None else str(dds_config.get("camera_topic") or dds_config.get("topic") or DEFAULT_DDS_CAMERA_TOPIC)
-        raw_uri = args.dds_config if args.dds_config is not None else (dds_config.get("config_uri") or dds_config.get("config"))
-        self.channel = DdsChannel.create(
-            domain_id=domain_id, namespace=namespace, topic_naming=str(dds_config.get("topic_naming", "native")),
-            config_uri=resolve_config_uri(raw_uri, base_dir=base_dir),
-        )
-        self.source = DdsCameraSource(self.channel, topic)
-        self.source.open()
-        print(f"Source: DDS topic {self.channel.resolve(topic)}")
-
-    def read(self):
-        frame = self.source.read(timeout=0.03)
-        return None if frame is None else frame.pixels
-
-    def release(self) -> None:
-        self.source.close()
-        self.channel.release()
-
-
 def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
-    p = argparse.ArgumentParser(description="Stereo checkerboard capture (USB camera or DDS topic)")
-    p.add_argument("--config", default=None, metavar="PATH", help="calibration_tools.yaml (default: packaged)")
-    p.add_argument("--source", choices=("usb", "dds"), default="usb")
-    p.add_argument("--output-dir", type=Path, default=None, help="root of the timestamped capture folders (default data:captures, i.e. <checkout>/data/captures)")
-    p.add_argument("--domain-id", type=int, default=None, help="dds: override dds.domain_id")
-    p.add_argument("--namespace", default=None, help="dds: override dds.namespace")
-    p.add_argument("--topic", default=None, help="dds: override dds.camera_topic")
-    p.add_argument("--dds-config", default=None, metavar="PATH_OR_URI", help="dds: override dds.config_uri")
+    p = argparse.ArgumentParser(description="Stereo checkerboard capture from the USB eyes_stereo camera")
+    p.add_argument(
+        "--config", default=None, metavar="PATH", help="calibration_tools.yaml (default: the one next to this script)"
+    )
+    p.add_argument(
+        "--output-dir",
+        type=Path,
+        default=None,
+        help="root of the timestamped capture folders (default <repo>/data/captures)",
+    )
     return p.parse_args(argv)
 
 
@@ -118,7 +104,7 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     output_dir = output_root / datetime.now().strftime("%y%m%d_%H%M%S")
     output_dir.mkdir(parents=True, exist_ok=False)
 
-    capture = _UsbCapture(camera_config) if args.source == "usb" else _DdsCapture(config.get("dds", {}), args, config_path.parent)
+    capture = _UsbCapture(camera_config)
 
     print(f"Config: {config_path}")
     print(f"Output: {output_dir}")
@@ -154,7 +140,13 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
             can_save = (left_found and right_found) or not require_both_detected
             now = time.monotonic()
 
-            if auto_enabled and auto_active and can_save and saved_count < target_count and now - last_auto_save >= auto_interval:
+            if (
+                auto_enabled
+                and auto_active
+                and can_save
+                and saved_count < target_count
+                and now - last_auto_save >= auto_interval
+            ):
                 saved_count += 1
                 saved_path = save_frame(output_dir, frame, saved_count, image_format)
                 last_auto_save = now
@@ -172,11 +164,23 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
             cv2.line(preview, (midpoint, 0), (midpoint, preview.shape[0]), (255, 255, 255), 1)
 
             put_label(preview, f"Captured: {saved_count} / {target_count}", (12, 30))
-            put_label(preview, f"Left: {'OK' if left_found else 'NO'}", (12, 62), (0, 220, 0) if left_found else (0, 0, 255))
-            put_label(preview, f"Right: {'OK' if right_found else 'NO'}", (12, 94), (0, 220, 0) if right_found else (0, 0, 255))
+            put_label(
+                preview, f"Left: {'OK' if left_found else 'NO'}", (12, 62), (0, 220, 0) if left_found else (0, 0, 255)
+            )
+            put_label(
+                preview,
+                f"Right: {'OK' if right_found else 'NO'}",
+                (12, 94),
+                (0, 220, 0) if right_found else (0, 0, 255),
+            )
             put_label(preview, f"Mode: {mode}", (12, 126))
             if auto_enabled:
-                put_label(preview, f"Auto: {'ON' if auto_active else 'OFF'}", (12, 158), (0, 220, 0) if auto_active else (0, 180, 255))
+                put_label(
+                    preview,
+                    f"Auto: {'ON' if auto_active else 'OFF'}",
+                    (12, 158),
+                    (0, 220, 0) if auto_active else (0, 180, 255),
+                )
             if show_saved_feedback and feedback_text and now < feedback_until:
                 put_label(preview, feedback_text, (midpoint - 120, 40), (0, 255, 255), 0.8)
             cv2.imshow(window_name, preview)
@@ -202,7 +206,7 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     finally:
         capture.release()
         cv2.destroyAllWindows()
-        write_metadata(output_dir, config, config_path, saved_count, args.source)
+        write_metadata(output_dir, config, config_path, saved_count)
         print(f"Saved {saved_count} image(s) to {output_dir}")
 
 

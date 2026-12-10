@@ -1,14 +1,15 @@
 """Assemble the per-frame ``RobotState`` and ``Signals`` from configured sources.
 
-Each field of :class:`RobotStateSample` can come from a different place:
+Each field of :class:`RobotStateSample` is either sent or not:
 
-* ``dds``  a :class:`~vr_link.utils.time_sync.StampedRingBuffer` fed by the
-  DDS subscribers (:mod:`vr_link.network.dds.subscribers`); the sample nearest
+* ``dds``  a :class:`~..utils.time_sync.StampedRingBuffer` fed by the
+  DDS subscribers (:mod:`..network.dds.subscribers`); the sample nearest
   to the frame's capture time within the field's tolerance is used, else the
   field is left invalid (never a stale value);
-* ``shm``  the robot block the simulator wrote with the frame
-  (:class:`~vr_link.sources.ShmRobotBlock`), already exact;
 * ``none`` never sent.
+
+``RobotStateSample.base_pose`` is never filled: its only source was the
+simulator shared-memory block, removed on 2026-12-10.
 
 The ``reference`` group has a second axis, ``reference_topic``: which DDS
 topic/type feeds it when its source is ``dds``. ``refstate`` is the producer's
@@ -30,43 +31,39 @@ import numpy as np
 from ..messages.robot_state import BODY_JOINT_COUNT, HAND_MOTOR_COUNT, RobotStateSample, StampedVector
 from ..messages.signals import SignalsSample, SourceKind
 from ..network.dds.subscribers import REFERENCE_LOWCMD_KEY
-from ..sources import ShmRobotBlock
 from ..utils.clocks import ms_to_ns
 from ..utils.time_sync import MatchStats, StampedRingBuffer
 
 logger = logging.getLogger(__name__)
 
-FieldSource = Literal["dds", "shm", "none"]
+FieldSource = Literal["dds", "none"]
 ReferenceTopic = Literal["refstate", "lowcmd"]
 DDS_FIELDS = ("actual", "reference", "hand_actual", "hand_command")
-SHM_FIELDS = ("actual", "hand_actual", "base_pose")
+FIELD_SOURCES = ("dds", "none")
 REFERENCE_TOPICS = ("refstate", "lowcmd")
 
 
 @dataclass
 class RobotStateSpec:
-    """Where each RobotState group comes from."""
+    """Which RobotState groups are sent (``dds``) and which are not (``none``)."""
 
     actual: FieldSource = "none"
-    reference: FieldSource = "none"       # dds | none
+    reference: FieldSource = "none"
     hand_actual: FieldSource = "none"
-    hand_command: FieldSource = "none"    # dds | none
-    base_pose: FieldSource = "none"       # shm | none
+    hand_command: FieldSource = "none"
     # Which dds.topics entry feeds the reference group when reference == "dds":
     # refstate (producer's retargeted MasterArmState_) or lowcmd (inference node's LowCmd_).
     reference_topic: ReferenceTopic = "refstate"
 
     def validate(self) -> "RobotStateSpec":
-        for name in ("actual", "reference", "hand_actual", "hand_command", "base_pose"):
+        for name in DDS_FIELDS:
             value = getattr(self, name)
-            if value not in ("dds", "shm", "none"):
-                raise ValueError(f"robot_state.{name}: unknown source {value!r}")
-            if value == "dds" and name not in DDS_FIELDS:
-                raise ValueError(f"robot_state.{name} cannot come from dds")
-            if value == "shm" and name not in SHM_FIELDS:
-                raise ValueError(f"robot_state.{name} cannot come from shm")
+            if value not in FIELD_SOURCES:
+                raise ValueError(f"robot_state.{name}: unknown source {value!r} (expected one of {FIELD_SOURCES})")
         if self.reference_topic not in REFERENCE_TOPICS:
-            raise ValueError(f"robot_state.reference_topic: unknown topic {self.reference_topic!r} (expected one of {REFERENCE_TOPICS})")
+            raise ValueError(
+                f"robot_state.reference_topic: unknown topic {self.reference_topic!r} (expected one of {REFERENCE_TOPICS})"
+            )
         return self
 
     def dds_fields(self) -> Set[str]:
@@ -84,11 +81,8 @@ class RobotStateSpec:
             keys.add(REFERENCE_LOWCMD_KEY)
         return keys
 
-    def uses_shm(self) -> bool:
-        return any(getattr(self, name) == "shm" for name in SHM_FIELDS)
-
     def is_empty(self) -> bool:
-        return not self.dds_fields() and not self.uses_shm()
+        return not self.dds_fields()
 
 
 @dataclass
@@ -117,14 +111,26 @@ class DdsStateBuffers:
         return getattr(self, name)
 
 
-_SAMPLE_FIELD = {"actual": "body_actual", "reference": "body_reference", "hand_actual": "hand_actual", "hand_command": "hand_command"}
-_EXPECTED_LEN = {"actual": BODY_JOINT_COUNT, "reference": BODY_JOINT_COUNT, "hand_actual": HAND_MOTOR_COUNT, "hand_command": HAND_MOTOR_COUNT}
+_SAMPLE_FIELD = {
+    "actual": "body_actual",
+    "reference": "body_reference",
+    "hand_actual": "hand_actual",
+    "hand_command": "hand_command",
+}
+_EXPECTED_LEN = {
+    "actual": BODY_JOINT_COUNT,
+    "reference": BODY_JOINT_COUNT,
+    "hand_actual": HAND_MOTOR_COUNT,
+    "hand_command": HAND_MOTOR_COUNT,
+}
 
 
 class RobotStateAssembler:
     """Builds the RobotStateSample matched to one frame."""
 
-    def __init__(self, spec: RobotStateSpec, tolerances: Optional[MatchTolerances] = None, dds: Optional[DdsStateBuffers] = None) -> None:
+    def __init__(
+        self, spec: RobotStateSpec, tolerances: Optional[MatchTolerances] = None, dds: Optional[DdsStateBuffers] = None
+    ) -> None:
         self.spec = spec.validate()
         self.tolerances = tolerances or MatchTolerances()
         self.dds = dds
@@ -145,42 +151,28 @@ class RobotStateAssembler:
         if arr.shape[0] != _EXPECTED_LEN[name] or not np.all(np.isfinite(arr)):
             if name not in self._warned:
                 self._warned.add(name)
-                logger.warning("robot_state.%s: sample has %d values (expected %d) or non-finite entries; ignored", name, arr.shape[0], _EXPECTED_LEN[name])
+                logger.warning(
+                    "robot_state.%s: sample has %d values (expected %d) or non-finite entries; ignored",
+                    name,
+                    arr.shape[0],
+                    _EXPECTED_LEN[name],
+                )
             return None
         return StampedVector(arr, int(stamp_ns))
 
-    @staticmethod
-    def _from_shm(name: str, block: Optional[ShmRobotBlock]) -> Optional[StampedVector]:
-        if block is None:
-            return None
-        if name == "actual" and block.has_body_actual:
-            return StampedVector(np.asarray(block.body_actual, dtype=np.float32), block.state_stamp_realtime_ns)
-        if name == "hand_actual" and block.has_hand_actual:
-            return StampedVector(np.asarray(block.hand_actual, dtype=np.float32), block.state_stamp_realtime_ns)
-        return None
-
-    def _build(self, pick_dds, block: Optional[ShmRobotBlock]) -> RobotStateSample:
-        fields: Dict[str, Optional[StampedVector]] = {}
-        for name in DDS_FIELDS:
-            source = getattr(self.spec, name)
-            if source == "dds":
-                fields[_SAMPLE_FIELD[name]] = pick_dds(name)
-            elif source == "shm":
-                fields[_SAMPLE_FIELD[name]] = self._from_shm(name, block)
-            else:
-                fields[_SAMPLE_FIELD[name]] = None
-        base_pose = None
-        if self.spec.base_pose == "shm" and block is not None and block.has_base_pose:
-            base_pose = tuple(float(v) for v in block.base_pose)
-        self.frames += 1
-        return RobotStateSample(base_pose=base_pose, **fields)
-
     # -- API ---------------------------------------------------------------------
 
-    def assemble(self, target_ns: int, shm_block: Optional[ShmRobotBlock] = None) -> RobotStateSample:
+    def assemble(self, target_ns: int) -> RobotStateSample:
         """State matched to a frame captured at ``target_ns`` (CLOCK_REALTIME)."""
 
-        return self._build(lambda name: self._from_dds_nearest(name, int(target_ns)), shm_block)
+        fields: Dict[str, Optional[StampedVector]] = {}
+        for name in DDS_FIELDS:
+            if getattr(self.spec, name) == "dds":
+                fields[_SAMPLE_FIELD[name]] = self._from_dds_nearest(name, int(target_ns))
+            else:
+                fields[_SAMPLE_FIELD[name]] = None
+        self.frames += 1
+        return RobotStateSample(**fields)
 
     def stats(self) -> Dict[str, MatchStats]:
         if self.dds is None:
@@ -194,7 +186,7 @@ class RobotStateAssembler:
         return ", ".join(parts) if parts else "no dds fields"
 
 
-RECORDING_SOURCES = ("shm", "dds", "none")
+RECORDING_SOURCES = ("dds", "none")
 MOTION_FEEDBACK_SOURCES = ("dds", "none")
 DDS_RECORDING_MAX_AGE_S = 1.0
 DDS_MOTION_FEEDBACK_MAX_AGE_S = 1.0
@@ -203,8 +195,8 @@ DDS_MOTION_FEEDBACK_MAX_AGE_S = 1.0
 @dataclass
 class SignalsSpec:
     source: SourceKind = SourceKind.UNKNOWN
-    # shm: the simulator's robot block flag; dds: the recorder's recording/state topic.
-    recording: Literal["shm", "dds", "none"] = "none"
+    # dds: the recorder's recording/state topic.
+    recording: Literal["dds", "none"] = "none"
     # dds: the teleop producer's teleop/motion_feedback topic -> Signals.converging / arm_hold_*.
     motion_feedback: Literal["dds", "none"] = "none"
 
@@ -220,7 +212,7 @@ class SignalsProvider:
     """Signals for a frame: the configured source kind, the recording flag and the producer feedback.
 
     With ``recording: dds`` the flag is the newest ``recording/state`` sample
-    (:class:`~vr_link.network.dds.teleop.RecordingStateSubscriber`); a sample
+    (:class:`~..network.dds.teleop.RecordingStateSubscriber`); a sample
     older than ``max_age_s`` reads as not recording, so a recorder that went
     away does not leave the HUD showing a stale "recording". ``motion_feedback: dds``
     fills ``converging``/``arm_hold_*`` from the newest ``teleop/motion_feedback``
@@ -248,11 +240,9 @@ class SignalsProvider:
         if self.spec.motion_feedback == "dds" and motion_feedback is None:
             raise ValueError("signals.motion_feedback is dds but no teleop/motion_feedback subscriber was given")
 
-    def sample(self, shm_block: Optional[ShmRobotBlock] = None) -> SignalsSample:
+    def sample(self) -> SignalsSample:
         recording = False
-        if self.spec.recording == "shm" and shm_block is not None:
-            recording = bool(shm_block.recording)
-        elif self.spec.recording == "dds":
+        if self.spec.recording == "dds":
             recording = bool(self.recording_state.recording(self.max_age_s))
         converging, hold_left, hold_right = False, False, False
         converged_resume_count = 0

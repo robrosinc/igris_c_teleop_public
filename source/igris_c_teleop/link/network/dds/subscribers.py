@@ -111,7 +111,16 @@ def body_cmd_q_by_id(count: int = BODY_JOINT_COUNT) -> Extractor:
 class StampedSubscription:
     """One SDK subscriber whose samples land in a ring buffer as ``(stamp_ns, vector)``."""
 
-    def __init__(self, channel: DdsChannel, type_name: str, topic: str, extractor: Extractor, buffer: StampedRingBuffer, *, qos=None) -> None:
+    def __init__(
+        self,
+        channel: DdsChannel,
+        type_name: str,
+        topic: str,
+        extractor: Extractor,
+        buffer: StampedRingBuffer,
+        *,
+        qos=None,
+    ) -> None:
         self.channel = channel
         self.type_name = type_name
         self.topic = topic
@@ -152,7 +161,9 @@ class StampedSubscription:
         except Exception as error:  # noqa: BLE001
             self.errors += 1
             if self.errors in (1, 10, 100) or self.errors % 1000 == 0:
-                logger.warning("%s on %s: extractor failed (%d so far): %s", self.type_name, self.topic, self.errors, error)
+                logger.warning(
+                    "%s on %s: extractor failed (%d so far): %s", self.type_name, self.topic, self.errors, error
+                )
 
 
 @dataclass
@@ -163,7 +174,9 @@ class DdsStateTopics:
     handstate: str = "handstate"
     handcmd: str = "handcmd"
     refstate: str = "gmr/refstate"
-    lowcmd: str = "lowcmd"  # the inference node's LowCmd_, read for body_reference with robot_state.reference_topic: lowcmd
+    lowcmd: str = (
+        "lowcmd"  # the inference node's LowCmd_, read for body_reference with robot_state.reference_topic: lowcmd
+    )
     recording_state: str = "recording/state"  # teleop signal (messages.teleop_dds), read for Signals.recording
     motion_feedback: str = "teleop/motion_feedback"  # teleop producer feedback (messages.teleop_dds), read for Signals.converging / arm_hold_*
 
@@ -181,14 +194,18 @@ _FIELD_SUBSCRIPTIONS: Dict[str, Tuple[str, str, Callable[[], Extractor], str]] =
 }
 
 
-def start_state_subscriptions(channel: DdsChannel, topics: DdsStateTopics, buffers, *, needed: Set[str]) -> List[StampedSubscription]:
+def start_state_subscriptions(
+    channel: DdsChannel, topics: DdsStateTopics, buffers, *, needed: Set[str]
+) -> List[StampedSubscription]:
     """Subscribe only the keys in ``needed`` (``RobotStateSpec.dds_subscriptions()``); returns the started subscriptions."""
 
     started: List[StampedSubscription] = []
     try:
         for name in sorted(needed):
             type_name, topic_attr, make_extractor, buffer_name = _FIELD_SUBSCRIPTIONS[name]
-            sub = StampedSubscription(channel, type_name, getattr(topics, topic_attr), make_extractor(), buffers.get(buffer_name))
+            sub = StampedSubscription(
+                channel, type_name, getattr(topics, topic_attr), make_extractor(), buffers.get(buffer_name)
+            )
             sub.start()
             started.append(sub)
     except Exception:

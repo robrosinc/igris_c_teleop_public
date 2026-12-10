@@ -72,8 +72,8 @@ ruff = ">=0.9,<1"
 scripts = ["scripts/activate.sh"]
 
 [tool.pixi.tasks]
-# teleop = the full session (producer + vr-link-stream, two child processes); producer = the producer alone.
-teleop = { cmd = "igris-c-teleop", description = "Teleop session: producer + vr-link-stream headset video downlink (append -- --dds_namespace <ns> [--target robot|usb|mujoco|isaac|shm] [producer args])" }
+# teleop = the full session (producer + stream, two child processes); producer = the producer alone.
+teleop = { cmd = "igris-c-teleop", description = "Teleop session: producer + stream (headset video downlink) (append -- --dds_namespace <ns> [--target robot|mujoco|isaac] [producer args])" }
 producer = { cmd = "igris-c-gmr", description = "Run the producer alone, no video downlink (append -- --dds_namespace <ns> ...)" }
 replay = { cmd = "igris-c-gmr --reference_only --dds_interface lo --dds_namespace igris_c_replay --replay_vrs1", description = "Loopback reference-only replay (append -- <file>.vrs1)" }
 check-env = { cmd = "python -c \"import igris_c_sdk, mujoco, mink, vr_link_generated, igris_c_teleop.link, igris_c_teleop.retarget.gmr.motion_retarget; assert hasattr(igris_c_sdk, 'JoyPublisher'); print(igris_c_sdk.__file__)\"" }

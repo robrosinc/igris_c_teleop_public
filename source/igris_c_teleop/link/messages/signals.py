@@ -40,7 +40,9 @@ class SourceKind(enum.IntEnum):
         try:
             return cls[str(name).upper()]
         except KeyError as error:
-            raise ValueError(f"unknown source kind {name!r}; expected one of {[k.name.lower() for k in cls]}") from error
+            raise ValueError(
+                f"unknown source kind {name!r}; expected one of {[k.name.lower() for k in cls]}"
+            ) from error
 
 
 @dataclass(frozen=True)

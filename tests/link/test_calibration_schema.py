@@ -1,4 +1,5 @@
 """The calibration JSON contract shared with the Unreal receiver."""
+
 import json
 
 import pytest
@@ -7,8 +8,17 @@ from igris_c_teleop.link.calibration import schema
 
 
 def _cam(**overrides):
-    cam = {"fx": 240.0, "fy": 240.0, "cx": 319.5, "cy": 239.5, "k1": 0.1, "k2": 0.2, "k3": 0.3, "k4": 0.4,
-           "r": [1, 0, 0, 0, 1, 0, 0, 0, 1]}
+    cam = {
+        "fx": 240.0,
+        "fy": 240.0,
+        "cx": 319.5,
+        "cy": 239.5,
+        "k1": 0.1,
+        "k2": 0.2,
+        "k3": 0.3,
+        "k4": 0.4,
+        "r": [1, 0, 0, 0, 1, 0, 0, 0, 1],
+    }
     cam.update(overrides)
     return cam
 

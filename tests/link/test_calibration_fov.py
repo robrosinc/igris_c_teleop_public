@@ -1,4 +1,5 @@
 """Field of view derived from a calibration: the number the simulator's fovy must match."""
+
 import math
 
 import pytest
@@ -39,8 +40,17 @@ def test_local_measured_calibration_is_a_93_to_95_degree_fisheye():
 
 def test_summary_flags_borders_the_polynomial_cannot_reach():
     # k of the first (16:9) measurement's left eye: the fit never reaches the horizontal border.
-    cam = {"fx": 220.1, "fy": 220.3, "cx": 321.7, "cy": 183.4,
-           "k1": 0.04727, "k2": -0.08029, "k3": 0.05202, "k4": -0.01304, "r": [1, 0, 0, 0, 1, 0, 0, 0, 1]}
+    cam = {
+        "fx": 220.1,
+        "fy": 220.3,
+        "cx": 321.7,
+        "cy": 183.4,
+        "k1": 0.04727,
+        "k2": -0.08029,
+        "k3": 0.05202,
+        "k4": -0.01304,
+        "r": [1, 0, 0, 0, 1, 0, 0, 0, 1],
+    }
     cal = {"image_width": 640, "image_height": 360, "left": cam, "right": dict(cam)}
     summary = fov.stereo_fov_summary(cal)
     assert summary["left"]["fovy_deg"] == pytest.approx(92.8, abs=0.3)

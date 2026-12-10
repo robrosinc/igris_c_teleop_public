@@ -158,7 +158,11 @@ class EnvelopeTcpServer:
         """
 
         if len(access_unit) > VRL2_MAX_PAYLOAD_BYTES:
-            logger.warning("access unit %d bytes exceeds the %d-byte record limit; dropped", len(access_unit), VRL2_MAX_PAYLOAD_BYTES)
+            logger.warning(
+                "access unit %d bytes exceeds the %d-byte record limit; dropped",
+                len(access_unit),
+                VRL2_MAX_PAYLOAD_BYTES,
+            )
             return
         stream_id = int(stream_id)
         with self._lock:
@@ -173,8 +177,14 @@ class EnvelopeTcpServer:
             self._enqueue_state_locked(wall_ns, sim_ns, robot_state, signals)
             self._enqueue_locked(
                 build_video_frame_payload(
-                    access_unit, is_key=is_key, width=width, height=height,
-                    seq=self._next_sequence_locked(), wall_ns=wall_ns, sim_ns=sim_ns, stream_id=stream_id,
+                    access_unit,
+                    is_key=is_key,
+                    width=width,
+                    height=height,
+                    seq=self._next_sequence_locked(),
+                    wall_ns=wall_ns,
+                    sim_ns=sim_ns,
+                    stream_id=stream_id,
                 )
             )
             drop_client = self._queued_bytes > self._max_queue_bytes
@@ -215,13 +225,21 @@ class EnvelopeTcpServer:
         if not self._send_calibration or self._calibration is None or self._calibration_sent:
             return
         self._calibration_sent = True
-        self._enqueue_locked(build_calibration_payload(self._calibration, seq=self._next_sequence_locked(), wall_ns=now_wall_ns()))
+        self._enqueue_locked(
+            build_calibration_payload(self._calibration, seq=self._next_sequence_locked(), wall_ns=now_wall_ns())
+        )
 
-    def _enqueue_state_locked(self, wall_ns: int, sim_ns: int, robot_state: Optional[RobotStateSample], signals: Optional[SignalsSample]) -> None:
+    def _enqueue_state_locked(
+        self, wall_ns: int, sim_ns: int, robot_state: Optional[RobotStateSample], signals: Optional[SignalsSample]
+    ) -> None:
         if signals is not None:
-            self._enqueue_locked(build_signals_payload(signals, seq=self._next_sequence_locked(), wall_ns=wall_ns, sim_ns=sim_ns))
+            self._enqueue_locked(
+                build_signals_payload(signals, seq=self._next_sequence_locked(), wall_ns=wall_ns, sim_ns=sim_ns)
+            )
         if robot_state is not None:
-            self._enqueue_locked(build_robot_state_payload(robot_state, seq=self._next_sequence_locked(), wall_ns=wall_ns, sim_ns=sim_ns))
+            self._enqueue_locked(
+                build_robot_state_payload(robot_state, seq=self._next_sequence_locked(), wall_ns=wall_ns, sim_ns=sim_ns)
+            )
 
     def _next_sequence_locked(self) -> int:
         sequence = self._sequence

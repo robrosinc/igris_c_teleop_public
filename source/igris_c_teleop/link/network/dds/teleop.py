@@ -1,11 +1,11 @@
 """SDK publishers and latest-value subscribers for the teleop signal topics.
 
-The wire layout is :mod:`vr_link.messages.teleop_dds`; this module only moves
+The wire layout is :mod:`...messages.teleop_dds`; this module only moves
 it through igris_c_sdk ``Joy_`` channels. Any process that holds an SDK
 participant can host these endpoints: pass ``factory`` when the process owns
-a ``ChannelFactory`` instance (the hit-tasks Isaac bridge), leave it ``None``
-to use the SDK's process-wide singleton (``igris_c_gmr``, ``vr-link-stream``
-through :class:`~vr_link.network.dds.channel.DdsChannel`).
+a ``ChannelFactory`` instance, leave it ``None`` to use the SDK's process-wide
+singleton (the producer, the recorder, the stream through
+:class:`~.channel.DdsChannel`).
 
 Subscriber callbacks run on the SDK delivery thread: they decode, keep the
 newest sample and never raise. Decoding failures are counted; messages with
@@ -231,7 +231,7 @@ class ControllerStateSubscriber(_LatestJoySubscriber):
 
 
 class RecordingStateSubscriber(_LatestJoySubscriber):
-    """``recording/state`` consumer side (``vr-link-stream`` for the HUD)."""
+    """``recording/state`` consumer side (the stream, for the HUD)."""
 
     def __init__(self, sdk, topic: str = RECORDING_STATE_TOPIC, *, factory=None, qos=None) -> None:
         super().__init__(sdk, topic, decode_recording_state, factory=factory, qos=qos)
@@ -252,7 +252,7 @@ class RecordingStateSubscriber(_LatestJoySubscriber):
 
 
 class MotionFeedbackSubscriber(_LatestJoySubscriber):
-    """``teleop/motion_feedback`` consumer side (``vr-link-stream`` for the HUD)."""
+    """``teleop/motion_feedback`` consumer side (the stream, for the HUD)."""
 
     def __init__(self, sdk, topic: str = MOTION_FEEDBACK_TOPIC, *, factory=None, qos=None) -> None:
         super().__init__(sdk, topic, decode_motion_feedback, factory=factory, qos=qos)

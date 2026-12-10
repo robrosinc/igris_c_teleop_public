@@ -78,7 +78,9 @@ class LatestValueProvider:
             return dict(self._value)
 
 
-def yaml_file_provider(path: Union[str, Path], *, image_width: Optional[int] = None, image_height: Optional[int] = None) -> CalibrationProvider:
+def yaml_file_provider(
+    path: Union[str, Path], *, image_width: Optional[int] = None, image_height: Optional[int] = None
+) -> CalibrationProvider:
     """Serve a flat calibration YAML, re-reading it when its mtime changes."""
 
     from ..calibration.yaml_io import load_unreal_yaml
@@ -96,7 +98,9 @@ def yaml_file_provider(path: Union[str, Path], *, image_width: Optional[int] = N
     return provider
 
 
-def json_file_provider(path: Union[str, Path], *, image_width: Optional[int] = None, image_height: Optional[int] = None) -> CalibrationProvider:
+def json_file_provider(
+    path: Union[str, Path], *, image_width: Optional[int] = None, image_height: Optional[int] = None
+) -> CalibrationProvider:
     """Serve a ready JSON calibration file, re-reading it when its mtime changes."""
 
     from ..calibration.yaml_io import calibration_from_json
@@ -192,7 +196,11 @@ class CalibrationServer:
     def _serve_one(self, conn: socket.socket, addr) -> None:
         kind = self._read_request(conn)
         if kind is not MessageKind.CALIBRATION_REQUEST:
-            logger.warning("Calibration: no CalibrationRequest from %s (got %s); responding anyway", addr[0], kind.name if kind else "nothing")
+            logger.warning(
+                "Calibration: no CalibrationRequest from %s (got %s); responding anyway",
+                addr[0],
+                kind.name if kind else "nothing",
+            )
         try:
             payload = build_calibration_payload(self._provider(), seq=0, wall_ns=wall_ns())
         except CalibrationError as error:

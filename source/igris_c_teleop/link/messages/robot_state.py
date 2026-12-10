@@ -31,12 +31,37 @@ HAND_MOTOR_COUNT = 12
 HAND_MOTOR_IDS: Tuple[int, ...] = (11, 12, 13, 14, 15, 16, 21, 22, 23, 24, 25, 26)
 
 BODY_SERIAL_JOINT_NAMES: Tuple[str, ...] = (
-    "waist_yaw", "waist_roll", "waist_pitch",
-    "l_hip_pitch", "l_hip_roll", "l_hip_yaw", "l_knee_pitch", "l_ankle_pitch", "l_ankle_roll",
-    "r_hip_pitch", "r_hip_roll", "r_hip_yaw", "r_knee_pitch", "r_ankle_pitch", "r_ankle_roll",
-    "l_shoulder_pitch", "l_shoulder_roll", "l_shoulder_yaw", "l_elbow_pitch", "l_wrist_yaw", "l_wrist_roll", "l_wrist_pitch",
-    "r_shoulder_pitch", "r_shoulder_roll", "r_shoulder_yaw", "r_elbow_pitch", "r_wrist_yaw", "r_wrist_roll", "r_wrist_pitch",
-    "neck_yaw", "neck_pitch",
+    "waist_yaw",
+    "waist_roll",
+    "waist_pitch",
+    "l_hip_pitch",
+    "l_hip_roll",
+    "l_hip_yaw",
+    "l_knee_pitch",
+    "l_ankle_pitch",
+    "l_ankle_roll",
+    "r_hip_pitch",
+    "r_hip_roll",
+    "r_hip_yaw",
+    "r_knee_pitch",
+    "r_ankle_pitch",
+    "r_ankle_roll",
+    "l_shoulder_pitch",
+    "l_shoulder_roll",
+    "l_shoulder_yaw",
+    "l_elbow_pitch",
+    "l_wrist_yaw",
+    "l_wrist_roll",
+    "l_wrist_pitch",
+    "r_shoulder_pitch",
+    "r_shoulder_roll",
+    "r_shoulder_yaw",
+    "r_elbow_pitch",
+    "r_wrist_yaw",
+    "r_wrist_roll",
+    "r_wrist_pitch",
+    "neck_yaw",
+    "neck_pitch",
 )
 assert len(BODY_SERIAL_JOINT_NAMES) == BODY_JOINT_COUNT
 
@@ -58,7 +83,10 @@ class RobotStateSample:
     base_pose: Optional[Tuple[float, ...]] = None  # px py pz qw qx qy qz, sim world frame
 
     def is_empty(self) -> bool:
-        return all(v is None for v in (self.body_actual, self.body_reference, self.hand_actual, self.hand_command, self.base_pose))
+        return all(
+            v is None
+            for v in (self.body_actual, self.body_reference, self.hand_actual, self.hand_command, self.base_pose)
+        )
 
 
 _GROUPS = (

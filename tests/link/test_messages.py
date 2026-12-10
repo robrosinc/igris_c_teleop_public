@@ -1,4 +1,5 @@
 """Per-message builders/decoders: RobotState, Calibration, VideoFrame."""
+
 import numpy as np
 import pytest
 
@@ -86,7 +87,9 @@ def test_calibration_builder_validates_input():
 
 def test_video_frame_round_trip():
     au = bytes(range(256)) * 4
-    env = parse_envelope(build_video_frame_payload(au, is_key=True, width=1280, height=480, seq=11, wall_ns=7, sim_ns=8))
+    env = parse_envelope(
+        build_video_frame_payload(au, is_key=True, width=1280, height=480, seq=11, wall_ns=7, sim_ns=8)
+    )
     assert env.kind is MessageKind.VIDEO_FRAME and (env.seq, env.wall_ns, env.sim_ns) == (11, 7, 8)
     frame = decode_video_frame(env)
     assert (frame.codec, frame.width, frame.height, frame.is_key) == (1, 1280, 480, True)
@@ -97,9 +100,22 @@ def test_video_frame_round_trip():
 
 
 def test_video_frame_stream_id_round_trips_and_rejects_unknown_streams():
-    env = parse_envelope(build_video_frame_payload(b"au", is_key=False, width=640, height=480, seq=1, wall_ns=2, stream_id=VideoStream.HEAD_RGB))
+    env = parse_envelope(
+        build_video_frame_payload(
+            b"au", is_key=False, width=640, height=480, seq=1, wall_ns=2, stream_id=VideoStream.HEAD_RGB
+        )
+    )
     frame = decode_video_frame(env)
-    assert frame.stream_id is VideoStream.HEAD_RGB and frame.stream_id == 1 and (frame.width, frame.height) == (640, 480)
-    assert decode_video_frame(parse_envelope(build_video_frame_payload(b"au", is_key=True, width=1, height=1, seq=0, wall_ns=0, stream_id=0))).stream_id is VideoStream.EYES_STEREO
+    assert (
+        frame.stream_id is VideoStream.HEAD_RGB and frame.stream_id == 1 and (frame.width, frame.height) == (640, 480)
+    )
+    assert (
+        decode_video_frame(
+            parse_envelope(
+                build_video_frame_payload(b"au", is_key=True, width=1, height=1, seq=0, wall_ns=0, stream_id=0)
+            )
+        ).stream_id
+        is VideoStream.EYES_STEREO
+    )
     with pytest.raises(ValueError):
         build_video_frame_payload(b"au", is_key=True, width=1, height=1, seq=0, wall_ns=0, stream_id=7)

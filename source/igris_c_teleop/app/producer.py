@@ -22,7 +22,7 @@ DDS outputs
   gmr/refstate is an optional pose for the headset overlay (--ref_dds_topic).
   vr/controller relays controller state and recording toggles to recorders.
   teleop/motion_feedback sends convergence and arm-hold state to the headset
-    through vr-link-stream.
+    through the stream (app/stream.py).
 
 Live startup
   1. Start the robot controller and DDS bridge.
@@ -266,8 +266,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         type=str,
         default=DEFAULT_MOTION_FEEDBACK_TOPIC,
         metavar="TOPIC",
-        help=f"Bare topic of the motion feedback (vr_link teleop_dds Joy_ layout: converging flag, per-arm hold; the "
-        f"progress axis is deprecated and sent as 0) that vr-link-stream turns into Signals for the headset HUD. "
+        help=f"Bare topic of the motion feedback (link teleop_dds Joy_ layout: converging flag, per-arm hold; the "
+        f"progress axis is deprecated and sent as 0) that the stream turns into Signals for the headset HUD. "
         f"Default {DEFAULT_MOTION_FEEDBACK_TOPIC}.",
     )
     dds.add_argument("--no_motion_feedback_dds", action="store_true", help="Do not publish the motion feedback on DDS.")
@@ -453,7 +453,7 @@ def main(argv: list[str] | None = None) -> int:
     from ..retarget.gmr import GeneralMotionRetargeting
 
     gmr = GeneralMotionRetargeting(
-        src_human="xrobot",
+        src_human="vr",
         tgt_robot=args.robot,
         actual_human_height=args.actual_human_height,
         verbose=False,

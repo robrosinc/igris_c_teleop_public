@@ -1,4 +1,5 @@
 """PyAV encoder: Annex-B access units, IDR + SPS/PPS on demand, metadata mapping."""
+
 import threading
 
 import numpy as np

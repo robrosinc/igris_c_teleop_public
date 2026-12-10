@@ -18,7 +18,7 @@ from ..link.tcp_device import (
     decode_vr_state_payload,
 )
 from ..link.types import BODY_JOINT_NAMES, VRInputState
-from .joint_convention import to_xrobot_convention
+from .joint_convention import to_ik_convention
 
 DEFAULT_POSE_PORT = 9102
 
@@ -81,7 +81,7 @@ class Vrs1FileSource:
         for _ in range(len(self._payloads)):
             payload = self._payloads[self._index]
             self._index = (self._index + 1) % len(self._payloads)
-            state = decode_vr_state_payload(payload, timestamp=now, body_joint_adapter=to_xrobot_convention)
+            state = decode_vr_state_payload(payload, timestamp=now, body_joint_adapter=to_ik_convention)
             if state is not None:
                 return state
         return VRInputState(timestamp=now, connected=False)
@@ -93,11 +93,11 @@ class Vrs1FileSource:
 def open_live_device(host: str, port: int, stale_timeout: float) -> TcpVRDevice:
     """VRS1 TCP server the headset connects to, with the gmr joint convention applied."""
 
-    return TcpVRDevice(host=host, port=port, stale_timeout=stale_timeout, body_joint_adapter=to_xrobot_convention)
+    return TcpVRDevice(host=host, port=port, stale_timeout=stale_timeout, body_joint_adapter=to_ik_convention)
 
 
 def build_human_data(state: VRInputState) -> dict[str, list[np.ndarray]]:
-    """GMR ``xrobot`` input: joint name -> [pos_xyz (m), quat_wxyz]."""
+    """Retargeting input (GMR human data): joint name -> [pos_xyz (m), quat_wxyz]."""
 
     return {
         name: [np.asarray(pose.position_m, dtype=np.float64), np.asarray(pose.quat_wxyz, dtype=np.float64)]

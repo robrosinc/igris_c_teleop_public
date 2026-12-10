@@ -1,8 +1,8 @@
-"""Robot eyes_stereo JPEG frames over CycloneDDS (``igris_c_sdk``) as a frame source.
+"""Camera JPEG frames over CycloneDDS (``igris_c_sdk``): the stream's only frame source.
 
 igris_c_camera publishes the side-by-side frame as a ``sensor_msgs``
 ``CompressedImage_`` (JPEG); this source subscribes on the process-wide
-:class:`~vr_link.network.dds.DdsChannel`, keeps only the newest sample
+:class:`~..network.dds.DdsChannel`, keeps only the newest sample
 (cheap, on the DDS thread) and JPEG-decodes lazily in ``read`` so frames
 superseded before they are consumed are never decoded.
 """
@@ -18,7 +18,7 @@ import numpy as np
 
 from ..network.dds.channel import DdsChannel
 from ..network.dds.subscribers import header_stamp_ns
-from . import Frame, StereoCameraMetadata
+from . import Frame
 
 logger = logging.getLogger(__name__)
 
@@ -85,7 +85,9 @@ class DdsCameraSource:
 
     def open(self) -> None:
         sdk = self.channel.sdk
-        subscriber_cls = getattr(sdk, "CompressedImageSubscriber", None) or getattr(sdk, "CompressedMessageSubscriber", None)
+        subscriber_cls = getattr(sdk, "CompressedImageSubscriber", None) or getattr(
+            sdk, "CompressedMessageSubscriber", None
+        )
         if subscriber_cls is None:
             raise RuntimeError("igris_c_sdk has no CompressedImageSubscriber")
         subscriber = subscriber_cls(self.topic, sdk.QosProfile.SensorData())
@@ -123,22 +125,19 @@ class DdsCameraSource:
             if self.errors in (1, 10, 100) or self.errors % 1000 == 0:
                 logger.warning("DDS camera callback failed (%d so far): %s", self.errors, error)
 
-    # -- FrameSource ---------------------------------------------------------------
+    # -- frames --------------------------------------------------------------------
 
     @property
     def frame_size(self) -> Optional[Tuple[int, int]]:
+        """``(width, height)`` the frames are resized to, else ``None`` (the topic's own size)."""
+
         if self.width and self.height:
             return (int(self.width), int(self.height))
         return None
 
-    @property
-    def fps_hint(self) -> Optional[float]:
-        return None
-
-    def camera_metadata(self) -> Optional[StereoCameraMetadata]:
-        return None
-
     def read(self, timeout: float) -> Optional[Frame]:
+        """The next frame newer than the last one returned, or ``None`` on timeout."""
+
         import cv2  # lazy: the calibration extra
 
         with self._cond:
@@ -157,6 +156,4 @@ class DdsCameraSource:
         return Frame(pixels=image, pixel_format="bgr24", capture_ns=int(capture_ns), sim_ns=None, index=seq)
 
 
-DdsStereoSource = DdsCameraSource  # 1.x name
-
-__all__ = ["DEFAULT_DDS_CAMERA_TOPIC", "DdsCameraSource", "DdsStereoSource", "normalize_frame_id", "payload_bytes"]
+__all__ = ["DEFAULT_DDS_CAMERA_TOPIC", "DdsCameraSource", "normalize_frame_id", "payload_bytes"]

@@ -1,4 +1,4 @@
-"""``vr-link-focus-check``: live per-eye sharpness of the SBS eyes_stereo camera, terminal only.
+"""Live per-eye sharpness of the SBS eyes_stereo camera, terminal only: ``pixi run python tools/focus_check.py``.
 
 For adjusting a lens focus ring on a headless robot NUC over SSH, where a forwarded
 window lags by seconds and a terminal line does not. Each eye's sharpness is the
@@ -28,18 +28,41 @@ from datetime import datetime
 from pathlib import Path
 from typing import Optional, Sequence
 
-from ._common import default_captures_root, load_tools_config, save_frame, split_sbs
-from .capture_checkerboard import _UsbCapture
+from _common import default_captures_root, load_tools_config, save_frame, split_sbs
+from capture_checkerboard import _UsbCapture
 
 
 def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
-    p = argparse.ArgumentParser(description="Live per-eye sharpness (Laplacian variance) of the SBS camera, no window; for SSH use")
-    p.add_argument("--config", default=None, metavar="PATH", help="calibration_tools.yaml (default: packaged)")
-    p.add_argument("--roi", type=float, default=0.5, help="centre window per eye as a fraction of the half's width/height, 0 < roi <= 1 (default 0.5)")
+    p = argparse.ArgumentParser(
+        description="Live per-eye sharpness (Laplacian variance) of the SBS camera, no window; for SSH use"
+    )
+    p.add_argument(
+        "--config", default=None, metavar="PATH", help="calibration_tools.yaml (default: the one next to this script)"
+    )
+    p.add_argument(
+        "--roi",
+        type=float,
+        default=0.5,
+        help="centre window per eye as a fraction of the half's width/height, 0 < roi <= 1 (default 0.5)",
+    )
     p.add_argument("--rate", type=float, default=5.0, metavar="HZ", help="status line updates per second (default 5)")
-    p.add_argument("--smooth", type=int, default=5, metavar="N", help="average the last N frames so the figure does not jitter (default 5)")
-    p.add_argument("--save-every", type=float, default=0.0, metavar="SEC", help="also save a lossless SBS snapshot every SEC seconds (default: never)")
-    p.add_argument("--output-dir", type=Path, default=None, help="root of the timestamped snapshot folders (default data:captures)")
+    p.add_argument(
+        "--smooth",
+        type=int,
+        default=5,
+        metavar="N",
+        help="average the last N frames so the figure does not jitter (default 5)",
+    )
+    p.add_argument(
+        "--save-every",
+        type=float,
+        default=0.0,
+        metavar="SEC",
+        help="also save a lossless SBS snapshot every SEC seconds (default: never)",
+    )
+    p.add_argument(
+        "--output-dir", type=Path, default=None, help="root of the timestamped snapshot folders (default data:captures)"
+    )
     return p.parse_args(argv)
 
 
@@ -84,7 +107,9 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     capture.cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)  # the figure must describe the frame being shown now, not a queued one
 
     print(f"Config: {config_path}")
-    print(f"ROI: centre {args.roi:.0%} of each eye.  Same target in both eyes, then turn the ring until L and R agree. Ctrl+C to stop.")
+    print(
+        f"ROI: centre {args.roi:.0%} of each eye.  Same target in both eyes, then turn the ring until L and R agree. Ctrl+C to stop."
+    )
     if output_dir is not None:
         print(f"Snapshots: {output_dir} every {args.save_every:.1f} s")
 

@@ -27,8 +27,8 @@ hand tracking.
 Body joints pass through the optional per-joint ``body_joint_adapter`` the
 consumer supplies (``None`` = raw wire quaternions, as documented in the README
 "Data conventions"). This is where a retargeting consumer maps the sender's
-bone-frame convention onto its own (hit-bench binds GMR's
-``general_motion_retargeting.vr_uplink_convention.to_xrobot_convention``).
+bone-frame convention onto its own (the producer binds
+``uplink.joint_convention.to_ik_convention``).
 The head and hand poses are never adapted: the head feeds the separate
 head-teleoperation logic and the hands are wrist-relative already.
 
@@ -260,9 +260,7 @@ def _decoded_hand_state(hand) -> HandTrackingState | None:
     keypoints = []
     for index in range(HAND_KEYPOINT_COUNT):
         pose = hand.Keypoints(index)
-        keypoints.append(
-            _decoded_tracked_pose(pose, quat_wxyz=(pose.Qw(), pose.Qx(), pose.Qy(), pose.Qz()))
-        )
+        keypoints.append(_decoded_tracked_pose(pose, quat_wxyz=(pose.Qw(), pose.Qx(), pose.Qy(), pose.Qz())))
 
     return HandTrackingState(tracked=bool(hand.Tracked()), wrist=wrist, keypoints=tuple(keypoints))
 

@@ -1,9 +1,10 @@
 """Flat calibration YAML: packaged data files load, and dump/load round-trips."""
+
 import pytest
 
 from igris_c_teleop.link.calibration import ideal, schema, yaml_io
-from igris_c_teleop.link.cli.make_calibration import render_ideal_yaml
 from igris_c_teleop.link.pipeline.config import data_path
+from make_calibration import render_ideal_yaml  # <repo>/tools, on sys.path through conftest
 
 pytest.importorskip("yaml")
 
@@ -30,10 +31,14 @@ def test_local_mujoco_calibration_is_consistent_with_its_own_rig_parameters():
     path = _local_data("mujoco_stereo_calibration.yaml")
     loaded = yaml_io.load_unreal_yaml(path)
     regenerated = ideal.ideal_stereo_from_fovy(
-        loaded["image_width"], loaded["image_height"], float(loaded["fovy_deg"]), float(loaded["toe_out_deg"]), loaded["baseline_mm"],
+        loaded["image_width"],
+        loaded["image_height"],
+        float(loaded["fovy_deg"]),
+        float(loaded["toe_out_deg"]),
+        loaded["baseline_mm"],
     )
     assert ideal.flatten_sides(loaded) == pytest.approx(ideal.flatten_sides(regenerated), abs=1e-9), (
-        "mujoco_stereo_calibration.yaml does not match its fovy/toe-out header; regenerate it with vr-link-make-calibration"
+        "mujoco_stereo_calibration.yaml does not match its fovy/toe-out header; regenerate it with tools/make_calibration.py"
     )
 
 
@@ -51,7 +56,9 @@ def test_dump_load_roundtrip(tmp_path):
     path = yaml_io.write_unreal_yaml(tmp_path / "cal.yaml", cal)
     loaded = yaml_io.load_unreal_yaml(path)
     assert (loaded["image_width"], loaded["image_height"]) == (1280, 720)
-    assert ideal.flatten_sides(loaded) == pytest.approx(ideal.flatten_sides(schema.validate_calibration(cal)), abs=1e-11)
+    assert ideal.flatten_sides(loaded) == pytest.approx(
+        ideal.flatten_sides(schema.validate_calibration(cal)), abs=1e-11
+    )
     assert loaded["baseline_mm"] == pytest.approx(60.0)
 
 

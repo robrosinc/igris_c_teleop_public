@@ -1,4 +1,5 @@
 """EnvelopeTcpServer: record order, calibration-once, keyframe gate."""
+
 import queue
 
 import numpy as np
@@ -59,8 +60,12 @@ def test_calibration_once_then_signals_robot_state_video_share_stamps():
     kinds = [e.kind for e in envs]
     assert kinds == [
         MessageKind.CALIBRATION,
-        MessageKind.SIGNALS, MessageKind.ROBOT_STATE, MessageKind.VIDEO_FRAME,
-        MessageKind.SIGNALS, MessageKind.ROBOT_STATE, MessageKind.VIDEO_FRAME,
+        MessageKind.SIGNALS,
+        MessageKind.ROBOT_STATE,
+        MessageKind.VIDEO_FRAME,
+        MessageKind.SIGNALS,
+        MessageKind.ROBOT_STATE,
+        MessageKind.VIDEO_FRAME,
     ]
     assert [e.seq for e in envs] == list(range(7))
     assert decode_calibration(envs[0])["image_width"] == 320
@@ -97,16 +102,20 @@ def test_each_stream_waits_for_its_own_keyframe_and_head_frames_carry_no_state()
     envs = _drain(server)
     kinds = [e.kind for e in envs]
     assert kinds == [
-        MessageKind.SIGNALS, MessageKind.VIDEO_FRAME,  # stereo frame with its state
-        MessageKind.VIDEO_FRAME,                       # head key frame, no state
-        MessageKind.SIGNALS, MessageKind.VIDEO_FRAME,
+        MessageKind.SIGNALS,
+        MessageKind.VIDEO_FRAME,  # stereo frame with its state
+        MessageKind.VIDEO_FRAME,  # head key frame, no state
+        MessageKind.SIGNALS,
+        MessageKind.VIDEO_FRAME,
         MessageKind.VIDEO_FRAME,
     ]
     assert [e.seq for e in envs] == list(range(6))
     frames = [decode_video_frame(e) for e in envs if e.kind is MessageKind.VIDEO_FRAME]
     assert [(f.stream_id, f.data) for f in frames] == [
-        (VideoStream.EYES_STEREO, b"s-key"), (VideoStream.HEAD_RGB, b"h-key"),
-        (VideoStream.EYES_STEREO, b"s-delta"), (VideoStream.HEAD_RGB, b"h-delta3"),
+        (VideoStream.EYES_STEREO, b"s-key"),
+        (VideoStream.HEAD_RGB, b"h-key"),
+        (VideoStream.EYES_STEREO, b"s-delta"),
+        (VideoStream.HEAD_RGB, b"h-delta3"),
     ]
     assert [(f.width, f.height) for f in frames if f.stream_id is VideoStream.HEAD_RGB] == [(640, 480)] * 2
 
@@ -117,8 +126,12 @@ def test_keyframe_requests_are_per_stream_and_renewed_per_connection():
     server._attach_client()
     assert server.consume_keyframe_request() and not server.consume_keyframe_request()
     # A stream that first appears during a connection is owed an IDR once as well.
-    assert server.consume_keyframe_request(VideoStream.HEAD_RGB) and not server.consume_keyframe_request(VideoStream.HEAD_RGB)
+    assert server.consume_keyframe_request(VideoStream.HEAD_RGB) and not server.consume_keyframe_request(
+        VideoStream.HEAD_RGB
+    )
     server._attach_client()  # the next headset: both known streams owe an IDR again
-    assert server.consume_keyframe_request(VideoStream.HEAD_RGB) and server.consume_keyframe_request(VideoStream.EYES_STEREO)
+    assert server.consume_keyframe_request(VideoStream.HEAD_RGB) and server.consume_keyframe_request(
+        VideoStream.EYES_STEREO
+    )
     assert not server.consume_keyframe_request(VideoStream.HEAD_RGB)
     assert server.connections == 2

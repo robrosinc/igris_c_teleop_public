@@ -13,8 +13,8 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
 # Wire order of ``VRState.body_joints``: the PICO body-tracking 24-joint
-# skeleton (SMPL-X body order), identical to GMR's "xrobot" source order
-# (general_motion_retargeting/raw_xrobot_motion.py XROBOT_BODY_JOINT_NAMES).
+# skeleton (SMPL-X body order). The retargeting IK config
+# (retarget/gmr/ik_configs/vr_to_igris_c.json) names its human bodies with these.
 BODY_JOINT_NAMES = (
     "Pelvis",
     "Left_Hip",
@@ -41,9 +41,6 @@ BODY_JOINT_NAMES = (
     "Left_Hand",
     "Right_Hand",
 )
-
-# Compatibility alias for consumers written against the hit-bench module.
-XROBOT_BODY_JOINT_NAMES = BODY_JOINT_NAMES
 
 
 @dataclass(frozen=True)

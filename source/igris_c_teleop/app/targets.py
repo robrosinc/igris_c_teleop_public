@@ -6,9 +6,9 @@ robot's bridge opens that service in simulation mode only.
 
 from __future__ import annotations
 
-TARGETS: tuple[str, ...] = ("robot", "usb", "mujoco", "isaac", "shm")
+TARGETS: tuple[str, ...] = ("robot", "mujoco", "isaac")
 DEFAULT_TARGET = "robot"
-SIMULATOR_TARGETS: frozenset[str] = frozenset({"mujoco", "isaac", "shm"})
+SIMULATOR_TARGETS: frozenset[str] = frozenset({"mujoco", "isaac"})
 
 
 def is_simulator(target: str) -> bool:

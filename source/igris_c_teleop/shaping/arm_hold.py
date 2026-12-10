@@ -41,7 +41,7 @@ ARM_JOINT_TEMPLATES = (
     "Joint_Wrist_Roll_{side}",
     "Joint_Wrist_Pitch_{side}",
 )
-# VRS1 body joints GMR's xrobot IK config reads for one arm.
+# VRS1 body joints the IK config (retarget/gmr/ik_configs/vr_to_igris_c.json) reads for one arm.
 ARM_BODY_JOINTS = {
     "left": ("Left_Shoulder", "Left_Elbow", "Left_Wrist"),
     "right": ("Right_Shoulder", "Right_Elbow", "Right_Wrist"),

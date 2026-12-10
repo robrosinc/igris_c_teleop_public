@@ -1,4 +1,5 @@
 """Ideal equidistant-fisheye calibration (Isaac Sim eye cameras) and its config plumbing."""
+
 import math
 
 import numpy as np
@@ -57,9 +58,8 @@ def test_fisheye_rejects_bad_focal(bad):
         ideal.ideal_stereo_fisheye_from_focal(640, 480, bad, 14.0, 52.152)
 
 
-def test_packaged_isaac_dds_config_loads():
-    path = config.packaged_path("configs/stream_dds_isaac.yaml")
-    cfg = config.load_pump_config(path, "dds")
+def test_packaged_isaac_target_loads():
+    cfg = config.load_pump_config(config.default_config_path(), "isaac")
     rig = cfg.calibration.ideal
     assert cfg.calibration.provider == "ideal_from_config"
     assert rig.model == "fisheye_equidistant" and rig.focal_px == pytest.approx(288.89)
@@ -72,15 +72,17 @@ def test_packaged_isaac_dds_config_loads():
 def test_ideal_model_defaults_to_pinhole_and_rejects_unknown(tmp_path):
     path = tmp_path / "s.yaml"
     path.write_text("calibration: {provider: ideal_from_config}\n", encoding="utf-8")
-    cfg = config.load_pump_config(path, "dds")
+    cfg = config.load_pump_config(path)
     assert cfg.calibration.ideal.model == "pinhole" and cfg.calibration.ideal.focal_px is None
     path.write_text("calibration: {provider: ideal_from_config, ideal: {model: orthographic}}\n", encoding="utf-8")
     with pytest.raises(config.ConfigError):
-        config.load_pump_config(path, "dds")
+        config.load_pump_config(path)
 
 
 def test_fisheye_model_requires_focal_px(tmp_path):
     path = tmp_path / "s.yaml"
-    path.write_text("calibration: {provider: ideal_from_config, ideal: {model: fisheye_equidistant}}\n", encoding="utf-8")
+    path.write_text(
+        "calibration: {provider: ideal_from_config, ideal: {model: fisheye_equidistant}}\n", encoding="utf-8"
+    )
     with pytest.raises(config.ConfigError):
-        config.load_pump_config(path, "dds")
+        config.load_pump_config(path)

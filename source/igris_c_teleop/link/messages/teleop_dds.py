@@ -7,16 +7,16 @@ Three bare topics (the SDK ``ChannelFactory`` prefixes the namespace):
   counter so a recorder in another process (the hit-tasks Isaac bridge, a
   robot-side recorder) can act on it.
 * ``recording/state`` (recorder -> HUD): whether an episode recording is
-  active, read by ``vr-link-stream`` for ``Signals.recording`` on the 9100
+  active, read by the stream (``app/stream.py``) for ``Signals.recording`` on the 9100
   downlink. Only the recorder knows this; the HUD must show the recorder's
   truth, not a count of button presses.
 * ``teleop/motion_feedback`` (producer -> HUD, 2.1): the teleop producer's reference
   shaping state (convergence ramp active, per-arm hold while the operator's
-  bare hand is untracked), read by ``vr-link-stream`` for the
+  bare hand is untracked), read by the stream for the
   ``Signals.converging`` / ``arm_hold_*`` fields. Published every producer
   tick while the skeleton is connected; the HUD reads a stale sample as idle.
   The ``converge_progress`` axis is deprecated (2026-10-21): the layout keeps
-  it so the tag does not change, but ``vr-link-stream`` no longer forwards it.
+  it so the tag does not change, but the stream no longer forwards it.
   Layout v2 appends ``converged_resume_count``, the producer's echo of the
   headset's ``VRState.resume_count`` (``Signals.converged_resume_count``); the
   decoder still accepts v1 messages and reads the echo as 0 (none).
@@ -52,7 +52,13 @@ CONTROLLER_BUTTON_COUNT = 3
 # vr/controller axes (float32): one ControllerInput per hand, left then right,
 # in the VRS1 ControllerInput field order (thumbstick split into x, y).
 CONTROLLER_AXIS_FIELDS = (
-    "trigger", "grip", "button_first", "button_second", "button_thumbstick", "thumbstick_x", "thumbstick_y",
+    "trigger",
+    "grip",
+    "button_first",
+    "button_second",
+    "button_thumbstick",
+    "thumbstick_x",
+    "thumbstick_y",
 )
 CONTROLLER_AXES_PER_HAND = len(CONTROLLER_AXIS_FIELDS)
 CONTROLLER_LEFT_AXIS_OFFSET = 0
@@ -175,7 +181,9 @@ def encode_controller(sample: ControllerSample) -> Tuple[str, List[float], List[
     return CONTROLLER_FRAME_ID, axes, buttons
 
 
-def decode_controller(frame_id: str, axes: Sequence[float], buttons: Sequence[int], *, stamp_ns: int = 0) -> Optional[ControllerSample]:
+def decode_controller(
+    frame_id: str, axes: Sequence[float], buttons: Sequence[int], *, stamp_ns: int = 0
+) -> Optional[ControllerSample]:
     """``(frame_id, axes, buttons)`` -> ``ControllerSample``; ``None`` when the tag is not ours."""
 
     if str(frame_id) != CONTROLLER_FRAME_ID:
@@ -187,8 +195,8 @@ def decode_controller(frame_id: str, axes: Sequence[float], buttons: Sequence[in
             f"{CONTROLLER_FRAME_ID} needs >= {CONTROLLER_AXIS_COUNT} axes and >= {CONTROLLER_BUTTON_COUNT} buttons, "
             f"got {len(axes_list)} and {len(buttons_list)}"
         )
-    left = tuple(axes_list[CONTROLLER_LEFT_AXIS_OFFSET:CONTROLLER_LEFT_AXIS_OFFSET + CONTROLLER_AXES_PER_HAND])
-    right = tuple(axes_list[CONTROLLER_RIGHT_AXIS_OFFSET:CONTROLLER_RIGHT_AXIS_OFFSET + CONTROLLER_AXES_PER_HAND])
+    left = tuple(axes_list[CONTROLLER_LEFT_AXIS_OFFSET : CONTROLLER_LEFT_AXIS_OFFSET + CONTROLLER_AXES_PER_HAND])
+    right = tuple(axes_list[CONTROLLER_RIGHT_AXIS_OFFSET : CONTROLLER_RIGHT_AXIS_OFFSET + CONTROLLER_AXES_PER_HAND])
     return ControllerSample(
         record_toggle_count=buttons_list[CONTROLLER_BUTTON_RECORD_TOGGLE_COUNT],
         session_id=buttons_list[CONTROLLER_BUTTON_SESSION_ID],
@@ -206,14 +214,18 @@ def encode_recording_state(sample: RecordingStateSample) -> Tuple[str, List[floa
     return RECORDING_STATE_FRAME_ID, [], buttons
 
 
-def decode_recording_state(frame_id: str, axes: Sequence[float], buttons: Sequence[int], *, stamp_ns: int = 0) -> Optional[RecordingStateSample]:
+def decode_recording_state(
+    frame_id: str, axes: Sequence[float], buttons: Sequence[int], *, stamp_ns: int = 0
+) -> Optional[RecordingStateSample]:
     """``(frame_id, axes, buttons)`` -> ``RecordingStateSample``; ``None`` when the tag is not ours."""
 
     if str(frame_id) != RECORDING_STATE_FRAME_ID:
         return None
     buttons_list = [int(v) for v in buttons]
     if len(buttons_list) < RECORDING_BUTTON_COUNT:
-        raise ValueError(f"{RECORDING_STATE_FRAME_ID} needs >= {RECORDING_BUTTON_COUNT} buttons, got {len(buttons_list)}")
+        raise ValueError(
+            f"{RECORDING_STATE_FRAME_ID} needs >= {RECORDING_BUTTON_COUNT} buttons, got {len(buttons_list)}"
+        )
     return RecordingStateSample(
         recording=buttons_list[RECORDING_BUTTON_RECORDING] != 0,
         demo_index=buttons_list[RECORDING_BUTTON_DEMO_INDEX],
@@ -238,7 +250,9 @@ def encode_motion_feedback(sample: MotionFeedbackSample) -> Tuple[str, List[floa
     return MOTION_FEEDBACK_FRAME_ID, [min(1.0, max(0.0, progress))], buttons
 
 
-def decode_motion_feedback(frame_id: str, axes: Sequence[float], buttons: Sequence[int], *, stamp_ns: int = 0) -> Optional[MotionFeedbackSample]:
+def decode_motion_feedback(
+    frame_id: str, axes: Sequence[float], buttons: Sequence[int], *, stamp_ns: int = 0
+) -> Optional[MotionFeedbackSample]:
     """``(frame_id, axes, buttons)`` -> ``MotionFeedbackSample``; ``None`` when the tag is not ours."""
 
     tag = str(frame_id)

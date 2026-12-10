@@ -1,4 +1,5 @@
 """Source -> encoder -> Envelope server loop over loopback."""
+
 import socket
 import threading
 import time
@@ -51,20 +52,19 @@ class FakeSource:
     def frame_size(self):
         return (W, H)
 
-    @property
-    def fps_hint(self):
-        return 30.0
-
-    def camera_metadata(self):
-        return None
-
     def read(self, timeout):
         if self._index >= self.count:
             time.sleep(min(timeout, 0.01))
             return None
         self._index += 1
         pixels = np.full((H, W, 3), self._index * 10, dtype=np.uint8)
-        return Frame(pixels=pixels, pixel_format="rgb24", capture_ns=T0 + self._index, sim_ns=1000 * self._index, index=self._index)
+        return Frame(
+            pixels=pixels,
+            pixel_format="rgb24",
+            capture_ns=T0 + self._index,
+            sim_ns=1000 * self._index,
+            index=self._index,
+        )
 
 
 class EnvelopeClient:
@@ -106,8 +106,15 @@ def test_pump_sends_calibration_then_state_and_keyframe_video(sw_available):
     def signals(frame):
         return SignalsSample(recording=frame.index % 2 == 0, source=SourceKind.MUJOCO)
 
-    pump = StreamPump(source, server, encoder_cfg=_encoder_cfg(), calibration=static_provider(cal), read_timeout=0.05,
-                      robot_state=robot_state, signals=signals)
+    pump = StreamPump(
+        source,
+        server,
+        encoder_cfg=_encoder_cfg(),
+        calibration=static_provider(cal),
+        read_timeout=0.05,
+        robot_state=robot_state,
+        signals=signals,
+    )
     thread = threading.Thread(target=pump.run, args=(stop,), daemon=True)
     try:
         with socket.create_connection(("127.0.0.1", server.port), timeout=5.0) as conn:
@@ -119,9 +126,17 @@ def test_pump_sends_calibration_then_state_and_keyframe_video(sw_available):
             assert decode_calibration(env)["left"]["fx"] == pytest.approx(cal["left"]["fx"])
 
             sig_env, state_env, video_env = client.next(), client.next(), client.next()
-            assert (sig_env.kind, state_env.kind, video_env.kind) == (MessageKind.SIGNALS, MessageKind.ROBOT_STATE, MessageKind.VIDEO_FRAME)
+            assert (sig_env.kind, state_env.kind, video_env.kind) == (
+                MessageKind.SIGNALS,
+                MessageKind.ROBOT_STATE,
+                MessageKind.VIDEO_FRAME,
+            )
             assert sig_env.seq + 1 == state_env.seq and state_env.seq + 1 == video_env.seq
-            assert (sig_env.wall_ns, sig_env.sim_ns) == (state_env.wall_ns, state_env.sim_ns) == (video_env.wall_ns, video_env.sim_ns)
+            assert (
+                (sig_env.wall_ns, sig_env.sim_ns)
+                == (state_env.wall_ns, state_env.sim_ns)
+                == (video_env.wall_ns, video_env.sim_ns)
+            )
             assert video_env.sim_ns > 0 and video_env.sim_ns % 1000 == 0 and video_env.wall_ns > T0
             frame = decode_video_frame(video_env)
             assert frame.is_key and (frame.width, frame.height) == (W, H)
@@ -171,9 +186,15 @@ def test_pump_sends_a_state_heartbeat_while_the_source_has_no_frames():
         ticks.append(1)
         return SignalsSample(source=SourceKind.ROBOT, converging=True, arm_hold_left=True)
 
-    pump = StreamPump(source, server, encoder_cfg=_encoder_cfg(), read_timeout=1.0,
-                      robot_state_now=lambda wall_ns: RobotStateSample(body_actual=vector(np.zeros(31, dtype=np.float32), wall_ns)),
-                      signals_now=signals_now, state_heartbeat_hz=50.0)
+    pump = StreamPump(
+        source,
+        server,
+        encoder_cfg=_encoder_cfg(),
+        read_timeout=1.0,
+        robot_state_now=lambda wall_ns: RobotStateSample(body_actual=vector(np.zeros(31, dtype=np.float32), wall_ns)),
+        signals_now=signals_now,
+        state_heartbeat_hz=50.0,
+    )
     assert pump.read_timeout == pytest.approx(0.02)  # capped to the heartbeat period
     thread = threading.Thread(target=pump.run, args=(stop,), daemon=True)
     try:
@@ -189,7 +210,8 @@ def test_pump_sends_a_state_heartbeat_while_the_source_has_no_frames():
             assert sig.converge_progress == 0.0  # deprecated field, always 0 on the wire
             assert decode_robot_state(state_env).body_actual is not None
             t0 = time.monotonic()
-            client.next(); client.next()  # a second heartbeat arrives on its own
+            client.next()
+            client.next()  # a second heartbeat arrives on its own
             assert time.monotonic() - t0 < 2.0
     finally:
         stop.set()

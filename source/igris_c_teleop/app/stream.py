@@ -1,21 +1,26 @@
-"""``vr-link-stream``: the VRL2 downlink sender (video + calibration + robot state).
+"""The downlink sender: camera video, calibration and robot state to the headset.
 
 Port 9100 carries framed FlatBuffers ``Envelope`` records (Calibration once,
 then per frame Signals -> RobotState -> VideoFrame); port 9101 answers a
 ``CalibrationRequest`` with a ``Calibration``. With ``head_rgb.enable`` a
 second video stream (``VideoFrame.stream_id = HeadRgb``, the head colour
 camera's DDS topic) is encoded on its own thread and interleaved on 9100
-without state records. Only the frame source and the robot-state sources
-differ between modes::
+without state records.
 
-    vr-link-stream --source usb   [--config stream_usb.yaml]   NUC USB camera + robot DDS state
-    vr-link-stream --source dds   [--config stream_dds.yaml]   igris_c_camera DDS topic + robot DDS state
-    vr-link-stream --source shm   [--config stream_shm.yaml]   simulator SHM (video + state) [+ DDS reference]
+The camera frames and the robot state always come from DDS; ``--target`` picks
+the ``targets.<name>`` overrides of the config file (calibration provider and
+the source kind shown on the headset HUD)::
+
+    python -m igris_c_teleop.app.stream --target robot   --dds-namespace igris_c_<unit>
+    python -m igris_c_teleop.app.stream --target mujoco  --dds-namespace igris_c_<unit>
+    python -m igris_c_teleop.app.stream --target isaac   --dds-namespace igris_c_<unit>
+
+``igris-c-teleop`` (``pixi run teleop``) starts it as the ``stream`` child.
 
 Calibration providers (``calibration.provider``): ``yaml`` / ``json`` serve a
-file (measured hardware calibration); ``ideal_from_source`` computes the ideal
-model from the camera metadata a simulator publishes (SHM layout >= 2), falling
-back to ``ideal_from_config`` (``calibration.ideal`` + the source frame size).
+file (measured hardware calibration, written by ``tools/calibrate_cams.py``
+under ``<repo>/data/calibration``); ``ideal_from_config`` computes the ideal
+model from ``calibration.ideal`` and the stream's frame size.
 ``calibration.ideal.model`` selects the rendered projection: ``pinhole`` (fovy ->
 fx, tan-series k; MuJoCo) or ``fisheye_equidistant`` (focal_px, k = 0; Isaac Sim).
 """
@@ -28,37 +33,56 @@ import signal
 import threading
 from typing import List, Optional, Sequence
 
-from ..calibration.ideal import ideal_stereo_fisheye_from_focal, ideal_stereo_from_fovy, ideal_stereo_from_metadata
-from ..calibration.schema import CalibrationError
-from ..network.calibration_server import CalibrationProvider, CalibrationServer, json_file_provider, yaml_file_provider
-from ..messages.video import VideoStream
-from ..network.tcp_server import EnvelopeTcpServer
-from ..pipeline.config import EncoderConfig, PumpConfig, load_pump_config, normalize_source_kind, resolve_config_path
-from ..pipeline.pump import StreamPump
-from ..pipeline.robot_state import DdsStateBuffers, RobotStateAssembler, SignalsProvider
-from ..sources import FrameSource
-from ..video.encoder import resolve_h264_encoder
+from ..link.calibration.ideal import ideal_stereo_fisheye_from_focal, ideal_stereo_from_fovy
+from ..link.calibration.schema import CalibrationError
+from ..link.messages.video import VideoStream
+from ..link.network.calibration_server import (
+    CalibrationProvider,
+    CalibrationServer,
+    json_file_provider,
+    yaml_file_provider,
+)
+from ..link.network.tcp_server import EnvelopeTcpServer
+from ..link.pipeline.config import EncoderConfig, PumpConfig, load_pump_config, resolve_config_path
+from ..link.pipeline.pump import StreamPump
+from ..link.pipeline.robot_state import DdsStateBuffers, RobotStateAssembler, SignalsProvider
+from ..link.sources.dds_camera import DdsCameraSource
+from ..link.video.encoder import resolve_h264_encoder
+from .targets import DEFAULT_TARGET, TARGETS
 
-logger = logging.getLogger("vr_link.stream")
+logger = logging.getLogger("igris_c_teleop.stream")
+
+READ_TIMEOUT_SEC = 1.0
 
 
 class DdsRuntime:
-    """The process-wide DDS participant plus the robot-state and recording-state subscriptions (all optional)."""
+    """The process-wide DDS participant plus the robot-state, recording-state and feedback subscriptions."""
 
     def __init__(self, cfg: PumpConfig) -> None:
-        from ..network.dds import DdsChannel, MotionFeedbackSubscriber, RecordingStateSubscriber, start_state_subscriptions
-        from ..utils.time_sync import StampedRingBuffer
+        from ..link.network.dds import (
+            DdsChannel,
+            MotionFeedbackSubscriber,
+            RecordingStateSubscriber,
+            start_state_subscriptions,
+        )
+        from ..link.utils.time_sync import StampedRingBuffer
 
         self.channel = DdsChannel.create(
-            domain_id=cfg.dds.domain_id, namespace=cfg.dds.namespace,
-            topic_naming=cfg.dds.topic_naming, config_uri=cfg.dds.config_uri,
+            domain_id=cfg.dds.domain_id,
+            namespace=cfg.dds.namespace,
+            topic_naming=cfg.dds.topic_naming,
+            config_uri=cfg.dds.config_uri,
         )
         cap = cfg.dds.buffer_capacity
         self.buffers = DdsStateBuffers(
-            actual=StampedRingBuffer(cap, name="actual"), reference=StampedRingBuffer(cap, name="reference"),
-            hand_actual=StampedRingBuffer(cap, name="hand_actual"), hand_command=StampedRingBuffer(cap, name="hand_command"),
+            actual=StampedRingBuffer(cap, name="actual"),
+            reference=StampedRingBuffer(cap, name="reference"),
+            hand_actual=StampedRingBuffer(cap, name="hand_actual"),
+            hand_command=StampedRingBuffer(cap, name="hand_command"),
         )
-        self.subscriptions = start_state_subscriptions(self.channel, cfg.dds.topics, self.buffers, needed=cfg.robot_state.dds_subscriptions())
+        self.subscriptions = start_state_subscriptions(
+            self.channel, cfg.dds.topics, self.buffers, needed=cfg.robot_state.dds_subscriptions()
+        )
         # Signals.recording from the recorder's recording/state topic, Signals.converging /
         # arm_hold_* from the teleop producer's teleop/motion_feedback topic (messages.teleop_dds).
         self.recording_state = None
@@ -84,46 +108,37 @@ class DdsRuntime:
         self.channel.release()
 
 
-def build_source(cfg: PumpConfig, dds: Optional[DdsRuntime]) -> FrameSource:
-    if cfg.source_kind == "usb":
-        from ..sources.usb import UsbStereoSource
+def build_source(cfg: PumpConfig, dds: DdsRuntime) -> DdsCameraSource:
+    """The stereo camera's DDS topic, resized to ``eyes_stereo.resolution``."""
 
-        return UsbStereoSource(
-            cfg.usb.device, cfg.stream.width, cfg.stream.height, cfg.stream.fps,
-            fourcc=cfg.usb.fourcc, apply_tuning=cfg.usb.apply_tuning, left_half=cfg.usb.left_half,
-        )
-    if cfg.source_kind == "dds":
-        from ..sources.dds_camera import DdsCameraSource
-
-        assert dds is not None
-        return DdsCameraSource(dds.channel, cfg.dds.camera_topic, frame_id=cfg.dds.frame_id, width=cfg.stream.width, height=cfg.stream.height)
-    if cfg.source_kind == "shm":
-        from ..sources.shm import ShmSource
-
-        return ShmSource(cfg.shm.shm_name)
-    raise ValueError(f"unknown source kind {cfg.source_kind!r}")
+    return DdsCameraSource(
+        dds.channel, cfg.dds.camera_topic, frame_id=cfg.dds.frame_id, width=cfg.stream.width, height=cfg.stream.height
+    )
 
 
-def build_head_source(cfg: PumpConfig, dds: Optional[DdsRuntime]) -> FrameSource:
-    """The head RGB camera always comes from its DDS topic, whatever feeds the stereo stream."""
+def build_head_source(cfg: PumpConfig, dds: DdsRuntime) -> DdsCameraSource:
+    """The head colour camera's DDS topic, resized to ``head_rgb.resolution``."""
 
-    from ..sources.dds_camera import DdsCameraSource
-
-    assert dds is not None
     head = cfg.head_rgb
     return DdsCameraSource(dds.channel, head.camera_topic, frame_id=head.frame_id, width=head.width, height=head.height)
 
 
-def build_head_pump(cfg: PumpConfig, dds: Optional[DdsRuntime], server: EnvelopeTcpServer, *, verbose: bool) -> StreamPump:
+def build_head_pump(cfg: PumpConfig, dds: DdsRuntime, server: EnvelopeTcpServer, *, verbose: bool) -> StreamPump:
     """Video-only pump for ``VideoStream.HEAD_RGB``: no calibration, state or heartbeat providers."""
 
     head = cfg.head_rgb
     encoder_cfg = EncoderConfig(codec=cfg.encoder.codec, bitrate=head.bitrate, gop=head.gop, fps=head.fps)
-    return StreamPump(build_head_source(cfg, dds), server, encoder_cfg=encoder_cfg, read_timeout=1.0, verbose=verbose,
-                      stream_id=VideoStream.HEAD_RGB)
+    return StreamPump(
+        build_head_source(cfg, dds),
+        server,
+        encoder_cfg=encoder_cfg,
+        read_timeout=READ_TIMEOUT_SEC,
+        verbose=verbose,
+        stream_id=VideoStream.HEAD_RGB,
+    )
 
 
-def build_calibration_provider(cfg: PumpConfig, source: FrameSource) -> Optional[CalibrationProvider]:
+def build_calibration_provider(cfg: PumpConfig, source: DdsCameraSource) -> Optional[CalibrationProvider]:
     cal = cfg.calibration
     if not cal.enable:
         return None
@@ -150,38 +165,41 @@ def build_calibration_provider(cfg: PumpConfig, source: FrameSource) -> Optional
             )
         return ideal_stereo_from_fovy(width // 2, height, rig.fovy_deg, rig.toe_out_deg, rig.baseline_mm)
 
-    if cal.provider == "ideal_from_config":
-        return from_config
-
-    def from_source():
-        meta = source.camera_metadata()
-        if meta is None:
-            return from_config()
-        return ideal_stereo_from_metadata(meta)
-
-    return from_source
+    return from_config
 
 
 def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
-    p = argparse.ArgumentParser(description="VRL2 downlink sender: stereo H.264 + calibration + robot state (USB camera, DDS camera, or simulator SHM)")
-    p.add_argument("--source", required=True, choices=("usb", "dds", "shm"), help="frame source")
-    p.add_argument("--config", default=None, metavar="PATH", help="config YAML (default: $VR_LINK_STREAM_CONFIG or the packaged default for --source)")
+    p = argparse.ArgumentParser(
+        prog="python -m igris_c_teleop.app.stream",
+        description="Downlink sender: stereo H.264 + calibration + robot state from DDS to the headset",
+    )
+    p.add_argument(
+        "--target",
+        choices=TARGETS,
+        default=DEFAULT_TARGET,
+        help="which targets.<name> block of the config applies (calibration provider, HUD source kind)",
+    )
+    p.add_argument(
+        "--config",
+        default=None,
+        metavar="PATH",
+        help="config YAML (default: $VR_LINK_STREAM_CONFIG or the packaged link/configs/stream.yaml)",
+    )
     p.add_argument("--port", type=int, default=None, help="override tcp.port")
     p.add_argument("--calibration-port", type=int, default=None, help="override calibration.port")
     p.add_argument("--encoder", default=None, help="override tcp.encoder (libx264, h264_nvenc, h264_vaapi, ...)")
-    p.add_argument("--shm-name", default=None, help="shm: override shm.shm_name")
     p.add_argument("--dds-namespace", default=None, help="override dds.namespace")
     p.add_argument("--dds-domain", type=int, default=None, help="override dds.domain_id")
     p.add_argument("--max-fps", type=float, default=None, help="pace the stream to this rate (default: source rate)")
     p.add_argument(
-        "--head-rgb", choices=("on", "off"), default=None,
+        "--head-rgb",
+        choices=("on", "off"),
+        default=None,
         help="override head_rgb.enable: the second video stream (VideoFrame.stream_id = HeadRgb) from the head "
         "colour camera's DDS topic; needs a headset build that demultiplexes stream_id",
     )
     p.add_argument("-v", "--verbose", action="store_true", help="log every packet")
-    args = p.parse_args(argv)
-    args.source = normalize_source_kind(args.source)
-    return args
+    return p.parse_args(argv)
 
 
 def apply_overrides(cfg: PumpConfig, args: argparse.Namespace) -> PumpConfig:
@@ -193,8 +211,6 @@ def apply_overrides(cfg: PumpConfig, args: argparse.Namespace) -> PumpConfig:
         cfg.calibration.port = args.calibration_port
     if args.encoder is not None:
         cfg.encoder.codec = args.encoder
-    if args.shm_name is not None:
-        cfg.shm.shm_name = args.shm_name
     if args.dds_namespace is not None:
         cfg.dds.namespace = args.dds_namespace
     if args.dds_domain is not None:
@@ -207,13 +223,13 @@ def apply_overrides(cfg: PumpConfig, args: argparse.Namespace) -> PumpConfig:
 def main(argv: Optional[Sequence[str]] = None) -> None:
     args = parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-    config_path = resolve_config_path(args.config, args.source)
-    logger.info("Loading config from %s", config_path)
-    cfg = apply_overrides(load_pump_config(config_path, args.source), args)
+    config_path = resolve_config_path(args.config)
+    logger.info("Loading config from %s (target %s)", config_path, args.target)
+    cfg = apply_overrides(load_pump_config(config_path, args.target), args)
     if not cfg.enable_stereo:
         logger.info("eyes_stereo disabled by config; nothing to stream")
         return
-    if cfg.needs_dds() and not cfg.dds.namespace:
+    if not cfg.dds.namespace:
         raise SystemExit("dds.namespace is required (config or --dds-namespace)")
 
     closers: List = []
@@ -226,30 +242,25 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     signal.signal(signal.SIGINT, on_signal)
     signal.signal(signal.SIGTERM, on_signal)
 
-    dds = None
     try:
-        if cfg.needs_dds():
-            try:
-                dds = DdsRuntime(cfg)
-            except ImportError as error:
-                raise SystemExit(
-                    f"{error}\nThis config needs DDS for robot_state {sorted(cfg.robot_state.dds_fields())}"
-                    f"{' and the camera' if cfg.source_kind == 'dds' else ''}"
-                    f"{' and head_rgb' if cfg.head_rgb.enable else ''}; install the wheel or set those fields to 'none'."
-                ) from error
-            closers.append(dds.close)
+        try:
+            dds = DdsRuntime(cfg)
+        except ImportError as error:
+            raise SystemExit(f"{error}\nThe stream needs igris_c_sdk for the camera and robot-state topics.") from error
+        closers.append(dds.close)
         source = build_source(cfg, dds)
         provider = build_calibration_provider(cfg, source)
         server = EnvelopeTcpServer(host=cfg.stream.host, port=cfg.stream.port, send_calibration=provider is not None)
         calibration_server = None
         if provider is not None:
-            calibration_server = CalibrationServer(provider, host=cfg.calibration.host, port=cfg.calibration.port, request_timeout=cfg.calibration.request_timeout)
-        assembler = RobotStateAssembler(cfg.robot_state, cfg.tolerances, dds.buffers if dds is not None else None)
-        signals = SignalsProvider(
-            cfg.signals,
-            recording_state=dds.recording_state if dds is not None else None,
-            motion_feedback=dds.motion_feedback if dds is not None else None,
-        )
+            calibration_server = CalibrationServer(
+                provider,
+                host=cfg.calibration.host,
+                port=cfg.calibration.port,
+                request_timeout=cfg.calibration.request_timeout,
+            )
+        assembler = RobotStateAssembler(cfg.robot_state, cfg.tolerances, dds.buffers)
+        signals = SignalsProvider(cfg.signals, recording_state=dds.recording_state, motion_feedback=dds.motion_feedback)
 
         server.start()
         closers.append(server.stop)
@@ -258,15 +269,21 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
             closers.append(calibration_server.stop)
 
         cfg.encoder.codec = resolve_h264_encoder(cfg.encoder.codec)
+        has_state = not cfg.robot_state.is_empty()
         pump = StreamPump(
-            source, server, encoder_cfg=cfg.encoder, max_fps=args.max_fps, calibration=provider,
-            read_timeout=cfg.shm.read_timeout_sec if args.source == "shm" else 1.0, verbose=args.verbose,
-            robot_state=(lambda frame: assembler.assemble(frame.capture_ns, frame.robot_block)) if not cfg.robot_state.is_empty() else None,
-            signals=lambda frame: signals.sample(frame.robot_block),
-            stats_text=assembler.format_stats if cfg.robot_state.dds_fields() else None,
+            source,
+            server,
+            encoder_cfg=cfg.encoder,
+            max_fps=args.max_fps,
+            calibration=provider,
+            read_timeout=READ_TIMEOUT_SEC,
+            verbose=args.verbose,
+            robot_state=(lambda frame: assembler.assemble(frame.capture_ns)) if has_state else None,
+            signals=lambda frame: signals.sample(),
+            stats_text=assembler.format_stats if has_state else None,
             # No frames (NO CAMERA target, camera down): keep the headset HUD fed with state-only records.
-            robot_state_now=(lambda wall_ns: assembler.assemble(wall_ns, None)) if cfg.robot_state.dds_fields() else None,
-            signals_now=lambda: signals.sample(None),
+            robot_state_now=assembler.assemble if has_state else None,
+            signals_now=signals.sample,
         )
         if cfg.head_rgb.enable:
             head_pump = build_head_pump(cfg, dds, server, verbose=args.verbose)
@@ -280,8 +297,21 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
             head_thread = threading.Thread(target=run_head_pump, name="head-rgb-pump", daemon=True)
             head_thread.start()
             closers.append(lambda: head_thread.join(timeout=5.0))
-            logger.info("head_rgb stream on %s (%dx%d, %s fps)", cfg.head_rgb.camera_topic, cfg.head_rgb.width, cfg.head_rgb.height, cfg.head_rgb.fps)
-        logger.info("Listening on %s:%d (%s source, encoder %s, robot_state %s). Waiting for headset...", cfg.stream.host, server.port, args.source, cfg.encoder.codec, cfg.robot_state)
+            logger.info(
+                "head_rgb stream on %s (%dx%d, %s fps)",
+                cfg.head_rgb.camera_topic,
+                cfg.head_rgb.width,
+                cfg.head_rgb.height,
+                cfg.head_rgb.fps,
+            )
+        logger.info(
+            "Listening on %s:%d (target %s, encoder %s, robot_state %s). Waiting for headset...",
+            cfg.stream.host,
+            server.port,
+            args.target,
+            cfg.encoder.codec,
+            cfg.robot_state,
+        )
         pump.run(stop)
     finally:
         stop.set()  # also ends the head pump thread when the stereo pump raised

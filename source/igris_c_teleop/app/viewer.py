@@ -39,7 +39,7 @@ logger = logging.getLogger("igris_c_teleop.viewer")
 
 DEFAULT_VIEWER_FPS = 30.0
 
-# Human kinematic tree over the xrobot bodies that carry an IK task (gmr ik_configs/xrobot_to_igris_c.json).
+# Human kinematic tree over the body joints that carry an IK task (retarget/gmr/ik_configs/vr_to_igris_c.json).
 TARGET_BONES: tuple[tuple[str, str], ...] = (
     ("Pelvis", "Spine3"),
     ("Spine3", "Head"),

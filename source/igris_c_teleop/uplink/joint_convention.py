@@ -1,16 +1,16 @@
 """Joint-orientation convention adapter for the VR (VRS1) pose uplink.
 
-Input-side counterpart of the action adapter: it converts the SENDER's joint
-orientation convention into the one GMR's ``xrobot_to_igris_c.json`` rot_offset
-calibration expects, BEFORE retargeting. It never touches positions and has
-nothing to do with policy actions.
+It converts the SENDER's joint orientation convention into the one the IK
+configuration's rot_offset calibration expects
+(``retarget/gmr/ik_configs/vr_to_igris_c.json``), BEFORE retargeting. It never
+touches positions and has nothing to do with policy actions.
 
-It is consumed through the ``body_joint_adapter`` hook of the ``vr_link``
-receiver (vr_link_schema repository): ``to_xrobot_convention(joint_name,
-quat_wxyz) -> quat_wxyz`` is exactly that hook's signature, so a consumer
-passes the function to ``vr_link.TcpVRDevice`` / ``decode_vr_state_payload``.
-The constant belongs to the IK configuration it was solved against, not to
-the wire contract; only the joint name list comes from the link package.
+It is consumed through the ``body_joint_adapter`` hook of the uplink receiver:
+``to_ik_convention(joint_name, quat_wxyz) -> quat_wxyz`` is exactly that hook's
+signature, so ``vrs1_source`` passes the function to ``TcpVRDevice`` /
+``decode_vr_state_payload``. The constant belongs to the IK configuration it
+was solved against, not to the wire contract; only the joint name list comes
+from the link package.
 
 Sender convention (verified from live captures 2026-07-28): world-aligned bone
 frames with T-pose neutral (SMPL-like), proper right-handed Z-up world
@@ -38,7 +38,7 @@ testing shows a joint-specific residual.
 
 from __future__ import annotations
 
-from ..link.types import BODY_JOINT_NAMES as XROBOT_BODY_JOINT_NAMES  # same 24 names and order as GMR's list
+from ..link.types import BODY_JOINT_NAMES  # the 24 wire joints, the names the IK config's human bodies use
 
 Quat = tuple[float, float, float, float]
 
@@ -46,7 +46,7 @@ Quat = tuple[float, float, float, float]
 # IK config's rot_offsets were authored against (robot qpos0 <-> this value).
 _SOLVED_B_WXYZ: Quat = (0.5, 0.5, -0.5, -0.5)
 
-JOINT_CORRECTIONS_WXYZ: dict[str, Quat] = {name: _SOLVED_B_WXYZ for name in XROBOT_BODY_JOINT_NAMES}
+JOINT_CORRECTIONS_WXYZ: dict[str, Quat] = {name: _SOLVED_B_WXYZ for name in BODY_JOINT_NAMES}
 
 
 def quat_mul_wxyz(a: Quat, b: Quat) -> Quat:
@@ -60,7 +60,7 @@ def quat_mul_wxyz(a: Quat, b: Quat) -> Quat:
     )
 
 
-def to_xrobot_convention(joint_name: str, quat_wxyz: Quat) -> Quat:
-    """Convert one sender-convention joint orientation to the GMR convention."""
+def to_ik_convention(joint_name: str, quat_wxyz: Quat) -> Quat:
+    """Convert one sender-convention joint orientation to the IK configuration's convention."""
 
     return quat_mul_wxyz(quat_wxyz, JOINT_CORRECTIONS_WXYZ[joint_name])

@@ -1,13 +1,12 @@
-"""One-command teleoperation session: the VRL2 downlink sender next to the producer.
+"""One-command teleoperation session: the downlink sender next to the producer.
 
 Starts two child processes of this pixi env with one DDS namespace/domain for both:
 
-  1. ``vr-link-stream`` (``igris_c_teleop.link.cli.stream``): camera + calibration + frame-matched
-     robot state to the headset (ports 9100/9101). The target picks the packaged
-     ``link/configs`` file: robot -> ``stream_dds.yaml`` (igris_c_camera DDS topic, measured
-     calibration), usb -> ``stream_usb.yaml`` (stereo camera on this PC), mujoco ->
-     ``stream_dds_mujoco.yaml``, isaac -> ``stream_dds_isaac.yaml``, shm ->
-     ``stream_shm.yaml`` (simulator shared-memory segment).
+  1. ``stream`` (``igris_c_teleop.app.stream``): camera + calibration + frame-matched
+     robot state to the headset (ports 9100/9101), all read from DDS. The target picks the
+     ``targets.<name>`` block of the packaged ``link/configs/stream.yaml``: robot -> measured
+     calibration from ``<repo>/data/calibration``, mujoco / isaac -> the simulator's ideal
+     camera model.
   2. the producer retargets the VRS1 uplink on port 9102 and publishes over SDK DDS.
      Every argument this launcher does not know is passed to it unchanged (``--measure_fps``,
      ``--finger_source``, ...).
@@ -46,14 +45,9 @@ from .targets import DEFAULT_TARGET, TARGETS
 
 logger = logging.getLogger("igris_c_teleop.teleop")
 
-# target -> (vr-link-stream --source, packaged vr_link config file); one entry per app/targets.py TARGETS
-STREAM_TARGETS: dict[str, tuple[str, str]] = {
-    "robot": ("dds", "stream_dds.yaml"),
-    "usb": ("usb", "stream_usb.yaml"),  # real robot, stereo camera on this PC's USB
-    "mujoco": ("dds", "stream_dds_mujoco.yaml"),
-    "isaac": ("dds", "stream_dds_isaac.yaml"),
-    "shm": ("shm", "stream_shm.yaml"),
-}
+STREAM_CHILD = "stream"
+STREAM_MODULE = "igris_c_teleop.app.stream"
+STREAM_CONFIG_FILE = "stream.yaml"
 # Same-PC simulator defaults (loopback DDS interface, no local viewer, NVENC encoder) apply to these
 # targets only; every other target runs exactly as without them.
 SIM_DEFAULTS_TARGETS = ("isaac",)
@@ -84,8 +78,8 @@ class ChildCommand:
     startup_s: float = 0.0  # a non-essential child that exits within this time ends the session too
 
 
-def packaged_stream_config(filename: str) -> Path:
-    """Path of a stream config shipped in this package's ``link/configs`` (editable or wheel)."""
+def packaged_stream_config(filename: str = STREAM_CONFIG_FILE) -> Path:
+    """Path of the stream config shipped in this package's ``link/configs`` (editable or wheel)."""
 
     return Path(str(resources.files("igris_c_teleop.link") / "configs" / filename))
 
@@ -112,34 +106,35 @@ def parse_args(argv: Sequence[str] | None = None) -> tuple[argparse.Namespace, l
         "--dds_topic_naming",
         choices=TOPIC_NAMINGS,
         default="native",
-        help="Forwarded to the producer. vr-link-stream reads it from its config file only, so a non-native value "
+        help="Forwarded to the producer. The stream reads it from its config file only, so a non-native value "
         "needs --stream_config with a matching dds.topic_naming.",
     )
 
-    stream = parser.add_argument_group("vr-link-stream (VRL2 downlink)")
+    stream = parser.add_argument_group("stream (downlink to the headset)")
     stream.add_argument(
         "--target",
         choices=TARGETS,
         default=DEFAULT_TARGET,
-        help="What the session drives: picks the frame source that feeds the headset and, forwarded to the "
-        "producer, the default DDS reference format.",
+        help="What the session drives: picks the calibration the stream serves to the headset and, forwarded to "
+        "the producer, the default DDS reference format.",
     )
     stream.add_argument(
         "--stream_config",
         type=Path,
         default=None,
-        help="vr-link-stream --config override (default: the packaged file of --target).",
+        help="Stream --config override (default: the packaged link/configs/stream.yaml; --target selects its "
+        "targets.<name> block).",
     )
     stream.add_argument(
-        "--stream_encoder", type=str, default=None, help="vr-link-stream --encoder override (libx264, h264_nvenc, ...)."
+        "--stream_encoder", type=str, default=None, help="Stream --encoder override (libx264, h264_nvenc, ...)."
     )
-    stream.add_argument("--stream_max_fps", type=float, default=None, help="vr-link-stream --max-fps.")
+    stream.add_argument("--stream_max_fps", type=float, default=None, help="Stream --max-fps.")
     stream.add_argument(
         "--head_rgb",
         choices=("on", "off"),
         default=None,
-        help="vr-link-stream --head-rgb: the second video stream (head colour camera, VideoFrame.stream_id = "
-        "HeadRgb) on top of the config file's head_rgb.enable (packaged configs: off). Needs a headset build "
+        help="Stream --head-rgb: the second video stream (head colour camera, VideoFrame.stream_id = "
+        "HeadRgb) on top of the config file's head_rgb.enable (packaged config: off). Needs a headset build "
         "that demultiplexes stream_id.",
     )
     stream.add_argument("--no_stream", action="store_true", help="Producer only (same as pixi run producer).")
@@ -210,22 +205,21 @@ def build_commands(
     python = sys.executable
     commands: list[ChildCommand] = []
     if not args.no_stream:
-        source, config_name = STREAM_TARGETS[args.target]
         if args.stream_config is not None:
             config = Path(args.stream_config)
         elif args.dds_topic_naming != "native":
             raise SystemExit(
-                f"--dds_topic_naming {args.dds_topic_naming} needs --stream_config: vr-link-stream takes topic_naming "
+                f"--dds_topic_naming {args.dds_topic_naming} needs --stream_config: the stream takes topic_naming "
                 "from its config file (dds.topic_naming) and has no CLI override."
             )
         else:
-            config = packaged_stream_config(config_name)
+            config = packaged_stream_config()
         stream_argv = [
             python,
             "-m",
-            "igris_c_teleop.link.cli.stream",
-            "--source",
-            source,
+            STREAM_MODULE,
+            "--target",
+            args.target,
             "--config",
             str(config),
             "--dds-namespace",
@@ -240,7 +234,7 @@ def build_commands(
             stream_argv += ["--max-fps", str(args.stream_max_fps)]
         if args.head_rgb:
             stream_argv += ["--head-rgb", args.head_rgb]
-        commands.append(ChildCommand("vr-link-stream", stream_argv, dict(child_env)))
+        commands.append(ChildCommand(STREAM_CHILD, stream_argv, dict(child_env)))
 
     producer_argv = [
         python,
@@ -412,7 +406,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 __all__ = [
     "ChildCommand",
     "DEFAULT_TARGET",
-    "STREAM_TARGETS",
+    "STREAM_CHILD",
+    "STREAM_MODULE",
     "build_commands",
     "main",
     "packaged_stream_config",

@@ -26,7 +26,7 @@ def fisheye_forward(theta: float, k: Sequence[float]) -> float:
     """``theta_d`` of the OpenCV fisheye model for a ray angle ``theta`` (rad)."""
 
     t2 = theta * theta
-    return theta * (1.0 + k[0] * t2 + k[1] * t2 ** 2 + k[2] * t2 ** 3 + k[3] * t2 ** 4)
+    return theta * (1.0 + k[0] * t2 + k[1] * t2**2 + k[2] * t2**3 + k[3] * t2**4)
 
 
 def fisheye_theta(radius_px: float, focal_px: float, k: Sequence[float], *, tolerance: float = 1e-12) -> float:
@@ -46,7 +46,9 @@ def fisheye_theta(radius_px: float, focal_px: float, k: Sequence[float], *, tole
     while fisheye_forward(high, k) < theta_d:
         high *= 1.5
         if high > math.pi:
-            raise ValueError(f"fisheye model never reaches theta_d={theta_d:.3f}; coefficients {tuple(k)} are not usable there")
+            raise ValueError(
+                f"fisheye model never reaches theta_d={theta_d:.3f}; coefficients {tuple(k)} are not usable there"
+            )
     low = 0.0
     for _ in range(200):
         mid = 0.5 * (low + high)
@@ -100,7 +102,7 @@ def stereo_fov_summary(cal: Mapping[str, Any]) -> Dict[str, Dict[str, float]]:
 
 
 def format_fov_summary(cal: Mapping[str, Any]) -> str:
-    """Human-readable summary (used by vr-link-calibrate-cams)."""
+    """Human-readable summary (used by tools/calibrate_cams.py and tools/calibration_fov.py)."""
 
     summary = stereo_fov_summary(cal)
     width, height = cal["image_width"], cal["image_height"]
@@ -127,7 +129,9 @@ def format_fov_summary(cal: Mapping[str, Any]) -> str:
             f"  note: horizontal FOV differs by {abs(fovx[0] - fovx[1]):.0f} deg between eyes; the edge values are "
             "extrapolated beyond the checkerboard coverage. Capture more views at the image edges."
         )
-    lines.append("  Simulator fovy = the vertical value above (MuJoCo <camera fovy>, hit-bench VR_EYE_CAMERA_INTRINSICS).")
+    lines.append(
+        "  Simulator fovy = the vertical value above (MuJoCo <camera fovy>, hit-bench VR_EYE_CAMERA_INTRINSICS)."
+    )
     return "\n".join(lines)
 
 

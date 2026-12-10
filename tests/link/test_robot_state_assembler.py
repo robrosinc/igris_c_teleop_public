@@ -1,29 +1,31 @@
 """RobotStateAssembler: per-field sources, tolerance matching, no stale values."""
+
 import numpy as np
 import pytest
 
 from igris_c_teleop.link.messages import SourceKind
-from igris_c_teleop.link.pipeline.robot_state import DdsStateBuffers, MatchTolerances, RobotStateAssembler, RobotStateSpec, SignalsProvider, SignalsSpec
-from igris_c_teleop.link.sources import STATE_FLAG_RECORDING, STATE_VALID_BASE_POSE, STATE_VALID_BODY_ACTUAL, STATE_VALID_RECORDING, ShmRobotBlock
+from igris_c_teleop.link.pipeline.robot_state import (
+    DdsStateBuffers,
+    MatchTolerances,
+    RobotStateAssembler,
+    RobotStateSpec,
+    SignalsProvider,
+    SignalsSpec,
+)
 
 MS = 1_000_000
 T = 1_700_000_000_000_000_000
 
 
-def _block(valid, flags=0):
-    return ShmRobotBlock(T + 5, 42, valid, flags, np.arange(31, dtype=np.float32), np.ones(12, np.float32), (1.0, 2.0, 3.0, 1.0, 0.0, 0.0, 0.0))
-
-
-def test_spec_validation_rejects_impossible_sources():
-    with pytest.raises(ValueError):
-        RobotStateSpec(reference="shm").validate()
-    with pytest.raises(ValueError):
-        RobotStateSpec(base_pose="dds").validate()
-    with pytest.raises(ValueError):
-        RobotStateSpec(actual="redis").validate()
+def test_spec_validation_rejects_unknown_sources():
+    for removed in ("shm", "redis"):
+        with pytest.raises(ValueError):
+            RobotStateSpec(actual=removed).validate()
+    with pytest.raises(TypeError):
+        RobotStateSpec(base_pose="none")  # its only source was the simulator SHM block
     with pytest.raises(ValueError):
         RobotStateAssembler(RobotStateSpec(actual="dds"))  # dds without buffers
-    assert RobotStateSpec(actual="shm", reference="dds").dds_fields() == {"reference"}
+    assert RobotStateSpec(actual="none", reference="dds").dds_fields() == {"reference"}
     assert RobotStateSpec().is_empty()
 
 
@@ -70,33 +72,26 @@ def test_bad_length_dds_samples_are_ignored():
     assert assembler.assemble(T).body_actual is None
 
 
-def test_shm_fields_follow_the_valid_bits():
-    assembler = RobotStateAssembler(RobotStateSpec(actual="shm", hand_actual="shm", base_pose="shm"))
-    sample = assembler.assemble(T, _block(STATE_VALID_BODY_ACTUAL | STATE_VALID_BASE_POSE))
-    assert sample.body_actual.stamp_ns == T + 5 and sample.body_actual.values[30] == 30.0
-    assert sample.hand_actual is None  # bit clear
-    assert sample.base_pose == pytest.approx((1.0, 2.0, 3.0, 1.0, 0.0, 0.0, 0.0))
-    assert assembler.assemble(T, None).is_empty()
-
-
-def test_mixed_shm_and_dds_sources():
+def test_unselected_fields_stay_empty():
     buffers = DdsStateBuffers()
+    buffers.actual.push(T, np.zeros(31, np.float32))
     buffers.reference.push(T + 1 * MS, np.full(31, 2.0, np.float32))
     buffers.hand_command.push(T - 30 * MS, np.linspace(0, 1, 12).astype(np.float32))
-    assembler = RobotStateAssembler(RobotStateSpec(actual="shm", reference="dds", hand_command="dds", base_pose="shm"), dds=buffers)
-    sample = assembler.assemble(T, _block(STATE_VALID_BODY_ACTUAL))
-    assert sample.body_actual is not None and sample.body_reference is not None and sample.hand_command is not None
-    assert sample.base_pose is None  # base_pose bit clear in this block
+    assembler = RobotStateAssembler(RobotStateSpec(reference="dds", hand_command="dds"), dds=buffers)
+    sample = assembler.assemble(T)
+    assert sample.body_actual is None  # buffered but not selected
+    assert sample.body_reference is not None and sample.hand_command is not None
+    assert sample.base_pose is None
+    assert RobotStateAssembler(RobotStateSpec()).assemble(T).is_empty()
 
 
 def test_signals_provider():
-    provider = SignalsProvider(SignalsSpec(source=SourceKind.MUJOCO, recording="shm"))
-    assert provider.sample(_block(STATE_VALID_RECORDING, STATE_FLAG_RECORDING)).recording is True
-    assert provider.sample(_block(STATE_VALID_RECORDING, 0)).recording is False
-    assert provider.sample(_block(0, STATE_FLAG_RECORDING)).recording is False  # flag not valid
-    assert provider.sample(None) == provider.sample(None)
-    assert SignalsProvider(SignalsSpec(source=SourceKind.ROBOT)).sample(None).source is SourceKind.ROBOT
-    with pytest.raises(ValueError):
-        SignalsSpec(recording="tape").validate()
+    provider = SignalsProvider(SignalsSpec(source=SourceKind.MUJOCO))
+    assert provider.sample().recording is False and provider.sample().source is SourceKind.MUJOCO
+    assert provider.sample() == provider.sample()
+    assert SignalsProvider(SignalsSpec(source=SourceKind.ROBOT)).sample().source is SourceKind.ROBOT
+    for unknown in ("tape", "shm"):
+        with pytest.raises(ValueError):
+            SignalsSpec(recording=unknown).validate()
     with pytest.raises(ValueError):
         SignalsProvider(SignalsSpec(recording="dds"))  # needs the recording/state subscriber

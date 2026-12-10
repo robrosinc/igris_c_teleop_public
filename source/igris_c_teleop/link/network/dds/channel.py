@@ -40,7 +40,9 @@ class DdsChannel:
         self._released = False
 
     @classmethod
-    def create(cls, *, domain_id: int, namespace: str, topic_naming: str = "native", config_uri: str = "", sdk=None) -> "DdsChannel":
+    def create(
+        cls, *, domain_id: int, namespace: str, topic_naming: str = "native", config_uri: str = "", sdk=None
+    ) -> "DdsChannel":
         if topic_naming not in TOPIC_NAMINGS:
             raise ValueError(f"topic_naming must be one of {TOPIC_NAMINGS}, got {topic_naming!r}")
         if not namespace:
@@ -56,10 +58,16 @@ class DdsChannel:
                 raise RuntimeError("this igris_c_sdk binding predates topic naming; only 'native' is available")
             channel.Init(int(domain_id), str(namespace), str(config_uri or ""))
         if hasattr(channel, "IsInitialized") and not channel.IsInitialized():
-            raise RuntimeError(f"igris_c_sdk ChannelFactory failed to initialize (domain {domain_id}, namespace {namespace!r})")
+            raise RuntimeError(
+                f"igris_c_sdk ChannelFactory failed to initialize (domain {domain_id}, namespace {namespace!r})"
+            )
         logger.info(
             "igris_c_sdk %s from %s (domain %d, namespace %r, naming %s)",
-            getattr(sdk, "__version__", "?"), getattr(sdk, "__file__", "?"), int(domain_id), namespace, topic_naming,
+            getattr(sdk, "__version__", "?"),
+            getattr(sdk, "__file__", "?"),
+            int(domain_id),
+            namespace,
+            topic_naming,
         )
         return cls(sdk, channel, domain_id=domain_id, namespace=namespace, topic_naming=topic_naming)
 

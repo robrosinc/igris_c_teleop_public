@@ -122,7 +122,14 @@ def fake_sdk(monkeypatch):
 
 
 def _controller(count=3, session=1):
-    return ControllerSample(record_toggle_count=count, session_id=session, connected=True, left=(0.1,) * 7, right=(0.2,) * 7, stamp_ns=5_000_000_250)
+    return ControllerSample(
+        record_toggle_count=count,
+        session_id=session,
+        connected=True,
+        left=(0.1,) * 7,
+        right=(0.2,) * 7,
+        stamp_ns=5_000_000_250,
+    )
 
 
 # --- tests --------------------------------------------------------------------------------
@@ -156,7 +163,9 @@ def test_explicit_factory_uses_the_three_argument_overload(fake_sdk):
     assert fake_sdk.bus.constructions[1] == ("sub", (factory, RECORDING_STATE_TOPIC, "sensor-data"))
     publisher.publish(RecordingStateSample(recording=True, demo_index=2))
     sample, _ = subscriber.latest()
-    assert sample.recording is True and sample.demo_index == 2 and sample.stamp_ns > 1_600_000_000_000_000_000  # stamped at write
+    assert (
+        sample.recording is True and sample.demo_index == 2 and sample.stamp_ns > 1_600_000_000_000_000_000
+    )  # stamped at write
 
 
 def test_write_stamps_from_the_sample_and_reports_rejections(fake_sdk):
@@ -219,9 +228,9 @@ def test_signals_provider_reads_the_dds_recording_flag(fake_sdk):
     with pytest.raises(ValueError):
         SignalsProvider(spec)  # dds recording needs the subscriber
     provider = SignalsProvider(spec, recording_state=subscriber)
-    assert provider.sample(None).recording is False
+    assert provider.sample().recording is False
     publisher.publish(RecordingStateSample(recording=True, demo_index=1))
-    sample = provider.sample(None)
+    sample = provider.sample()
     assert sample.recording is True and sample.source is SourceKind.ISAAC
     with pytest.raises(ValueError):
         SignalsSpec(recording="hologram").validate()
@@ -245,7 +254,12 @@ def test_motion_feedback_subscriber_reports_stale_as_idle_and_feeds_signals(fake
     assert subscriber.state() == MotionFeedbackSample()
     publisher.publish(MotionFeedbackSample(converging=True, converge_progress=0.25, arm_hold_left=True))
     live = subscriber.state()
-    assert live.converging and live.converge_progress == pytest.approx(0.25) and live.arm_hold_left and not live.arm_hold_right
+    assert (
+        live.converging
+        and live.converge_progress == pytest.approx(0.25)
+        and live.arm_hold_left
+        and not live.arm_hold_right
+    )
     clock[0] += 1.1
     assert subscriber.state(max_age_s=1.0) == MotionFeedbackSample()  # the producer went quiet
 
@@ -253,19 +267,19 @@ def test_motion_feedback_subscriber_reports_stale_as_idle_and_feeds_signals(fake
     with pytest.raises(ValueError):
         SignalsProvider(spec)  # dds motion_feedback needs the subscriber
     provider = SignalsProvider(spec, motion_feedback=subscriber)
-    idle = provider.sample(None)
+    idle = provider.sample()
     assert not idle.converging and idle.converge_progress == 0.0 and not idle.arm_hold_left and not idle.arm_hold_right
     publisher.publish(MotionFeedbackSample(converging=True, converge_progress=0.6, arm_hold_right=True))
-    sample = provider.sample(None)
+    sample = provider.sample()
     assert sample.converging and sample.arm_hold_right and sample.source is SourceKind.ROBOT
     assert sample.converge_progress == 0.0  # deprecated: the producer's progress is not forwarded to the headset
     publisher.publish(MotionFeedbackSample(converging=False, converge_progress=1.0))
-    assert not provider.sample(None).converging and provider.sample(None).converge_progress == 0.0
+    assert not provider.sample().converging and provider.sample().converge_progress == 0.0
     # The resume acknowledgement is forwarded unchanged and drops to 0 (none) when the feedback goes stale.
-    assert provider.sample(None).converged_resume_count == 0
+    assert provider.sample().converged_resume_count == 0
     publisher.publish(MotionFeedbackSample(converged_resume_count=77))
-    assert provider.sample(None).converged_resume_count == 77
+    assert provider.sample().converged_resume_count == 77
     clock[0] += 1.1
-    assert provider.sample(None).converged_resume_count == 0
+    assert provider.sample().converged_resume_count == 0
     with pytest.raises(ValueError):
         SignalsSpec(motion_feedback="pipe").validate()

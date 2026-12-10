@@ -1,9 +1,10 @@
-# Checkerboard capture and stereo calibration of the eyes_stereo camera.
-#   vr-link-capture-checkerboard [--config this-file] [--source usb|dds]     -> data/captures/<ts>/
-#   vr-link-calibrate-cams       [--config this-file] [--serve-as NAME]
+# Checkerboard capture and stereo calibration of the eyes_stereo camera (USB, on the machine it is plugged into).
+#   pixi run python tools/capture_checkerboard.py [--config this-file]     -> data/captures/<ts>/
+#   pixi run python tools/calibrate_cams.py       [--config this-file] [--serve-as NAME]
 #                                  (newest capture folder) -> data/calibration/<ts>/ + the served file
 #                                  (default NAME igris_c_eyes_stereo.yaml; --serve-as '' skips it)
-# "data" is <checkout>/data (git-ignored) or $VR_LINK_DATA_DIR.
+# "data" is <repo>/data (git-ignored) or $VR_LINK_DATA_DIR. `pixi run teleop -- --target robot`
+# serves data/calibration/igris_c_eyes_stereo.yaml to the headset.
 
 camera:
   index: "/dev/eyes_stereo"
@@ -47,12 +48,3 @@ calibration:
   fisheye_fov_scale: 1.0
   fisheye_check_cond: false
   min_valid_pairs: 10
-
-# vr-link-capture-checkerboard --source dds only (igris_c_sdk binding required: run from
-# the host env that installed the wheel, e.g. igris_c_gmr, or set IGRIS_C_SDK_ROOT).
-dds:
-  domain_id: 0              # robot.yaml igris_c.network.cyclonedds.domain_id (or --domain-id)
-  namespace: ""             # REQUIRED for dds: the robot's namespace (e.g. igris_c_XXXX)
-  topic_naming: native      # native | ros_compatible (must match the robot bridge)
-  camera_topic: "sensor/eyes_stereo/compressed"   # bare name; igris_c_camera publishes CompressedImage_ on <base>/compressed
-  config_uri: ""

@@ -1,4 +1,4 @@
-"""``vr-link-calibration-fov``: print the field of view implied by a calibration YAML/JSON."""
+"""Print the field of view implied by a calibration YAML/JSON: ``pixi run python tools/calibration_fov.py <file>``."""
 
 from __future__ import annotations
 
@@ -6,8 +6,8 @@ import argparse
 from pathlib import Path
 from typing import Optional, Sequence
 
-from ..calibration.fov import format_fov_summary
-from ..calibration.yaml_io import calibration_from_json, load_unreal_yaml
+from igris_c_teleop.link.calibration.fov import format_fov_summary
+from igris_c_teleop.link.calibration.yaml_io import calibration_from_json, load_unreal_yaml
 
 
 def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:

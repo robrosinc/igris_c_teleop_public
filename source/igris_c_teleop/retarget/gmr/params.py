@@ -10,10 +10,11 @@ ROBOT_XML_DICT = {
     "robros_igris_c_v2": ASSET_ROOT / "robros_igris_c_v2" / "igris_c_v2.xml",
 }
 
-# human source -> robot -> IK configuration.
+# human source -> robot -> IK configuration. "vr" is the headset's 24-joint body skeleton
+# (link.types.BODY_JOINT_NAMES); the file was GMR's ik_configs/xrobot_to_igris_c.json, contents unchanged.
 IK_CONFIG_DICT = {
-    "xrobot": {
-        "robros_igris_c_v2": IK_CONFIG_ROOT / "xrobot_to_igris_c.json",
+    "vr": {
+        "robros_igris_c_v2": IK_CONFIG_ROOT / "vr_to_igris_c.json",
     },
 }
 

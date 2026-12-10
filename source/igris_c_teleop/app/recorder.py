@@ -1,10 +1,10 @@
 """Teleoperation recorder: stores what the robot publishes over DDS while the operator records.
 
-A process of its own, started by ``igris-c-teleop --record`` next to the producer and vr-link-stream
+A process of its own, started by ``igris-c-teleop --record`` next to the producer and the stream
 (or alone: ``python -m igris_c_teleop.app.recorder --dds_namespace <ns>``)::
 
     headset record toggle -> producer -> <ns>/vr/controller  -> this recorder
-    this recorder          -> <ns>/recording/state           -> vr-link-stream -> headset HUD
+    this recorder          -> <ns>/recording/state           -> stream -> headset HUD
 
 It only reads the robot: ``lowstate``, ``handstate``, ``robotstate``, the commands on the wire
 (``lowcmd``, ``handcmd``, ``cmd_vel``) and the selected camera streams. The one topic it writes is

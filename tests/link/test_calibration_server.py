@@ -1,11 +1,17 @@
 """Calibration request/response (framed Envelopes) over loopback."""
+
 import socket
 
 import pytest
 
 from igris_c_teleop.link.calibration import ideal, schema
 from igris_c_teleop.link.messages import RecordReader, decode_calibration, parse_envelope
-from igris_c_teleop.link.network.calibration_server import CalibrationServer, LatestValueProvider, request_calibration, static_provider
+from igris_c_teleop.link.network.calibration_server import (
+    CalibrationServer,
+    LatestValueProvider,
+    request_calibration,
+    static_provider,
+)
 
 CAL = ideal.ideal_stereo_from_fovy(640, 480, 90.0, 14.0, 52.152)
 

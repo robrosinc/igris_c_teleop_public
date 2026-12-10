@@ -1,4 +1,5 @@
 """StampedRingBuffer: nearest-within-tolerance matching semantics."""
+
 import threading
 
 from igris_c_teleop.link.utils.time_sync import StampedRingBuffer

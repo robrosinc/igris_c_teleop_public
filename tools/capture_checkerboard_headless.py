@@ -1,13 +1,13 @@
-"""``vr-link-capture-checkerboard-headless``: SBS checkerboard capture without a window.
+"""SBS checkerboard capture without a window: ``pixi run python tools/capture_checkerboard_headless.py``.
 
-For the robot NUC over SSH. ``vr-link-capture-checkerboard`` drives ``cv2.imshow`` /
+For the robot NUC over SSH. ``capture_checkerboard.py`` drives ``cv2.imshow`` /
 ``cv2.waitKey`` every loop, and over X forwarding each of those is a network round
 trip: the loop drops to a few fps, the frame read lags the scene, and the saved shots
 carry motion blur from a board that was still moving when the frame was taken.
 
 This tool never opens a window. It reads the same ``calibration_tools.yaml`` (camera
 mode, checkerboard, capture) and writes the same ``<output-dir>/<yymmdd_HHMMSS>/
-NNNN_sbs.png`` + ``capture_metadata.json`` layout, so ``vr-link-calibrate-cams
+NNNN_sbs.png`` + ``capture_metadata.json`` layout, so ``calibrate_cams.py
 --input-dir`` consumes the folder unchanged (copy it to the desktop with scp).
 
 A shot is saved only when BOTH halves detect the board on two consecutive frames and
@@ -29,18 +29,35 @@ from datetime import datetime
 from pathlib import Path
 from typing import Optional, Sequence
 
-from ._common import default_captures_root, detect_checkerboard, load_tools_config, save_frame, split_sbs, write_metadata
-from .capture_checkerboard import _UsbCapture
+from _common import (
+    default_captures_root,
+    detect_checkerboard,
+    load_tools_config,
+    save_frame,
+    split_sbs,
+    write_metadata,
+)
+from capture_checkerboard import _UsbCapture
 
 SOURCE_NAME = "usb-headless"
 
 
 def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description="Headless stereo checkerboard capture (USB camera, no window; for SSH use)")
-    p.add_argument("--config", default=None, metavar="PATH", help="calibration_tools.yaml (default: packaged)")
-    p.add_argument("--output-dir", type=Path, default=None, help="root of the timestamped capture folders (default data:captures)")
+    p.add_argument(
+        "--config", default=None, metavar="PATH", help="calibration_tools.yaml (default: the one next to this script)"
+    )
+    p.add_argument(
+        "--output-dir", type=Path, default=None, help="root of the timestamped capture folders (default data:captures)"
+    )
     p.add_argument("--target-count", type=int, default=None, help="override capture.target_count")
-    p.add_argument("--interval", type=float, default=None, metavar="SEC", help="override capture.auto_interval_sec (min gap between saves)")
+    p.add_argument(
+        "--interval",
+        type=float,
+        default=None,
+        metavar="SEC",
+        help="override capture.auto_interval_sec (min gap between saves)",
+    )
     p.add_argument(
         "--max-motion-px",
         type=float,
@@ -86,7 +103,9 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
 
     print(f"Config: {config_path}")
     print(f"Output: {output_dir}")
-    print(f"Target: {target_count} shots, >= {interval:.1f} s apart, board still within {max_motion:.1f} px. Ctrl+C to stop.")
+    print(
+        f"Target: {target_count} shots, >= {interval:.1f} s apart, board still within {max_motion:.1f} px. Ctrl+C to stop."
+    )
 
     saved_count = 0
     last_save = 0.0
@@ -116,7 +135,9 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
             previous_corners = (left_corners, right_corners) if both else None
 
             now = time.monotonic()
-            status = f"[{saved_count}/{target_count}] L {'OK' if left_found else '--'}  R {'OK' if right_found else '--'}"
+            status = (
+                f"[{saved_count}/{target_count}] L {'OK' if left_found else '--'}  R {'OK' if right_found else '--'}"
+            )
             if motion is not None:
                 status += f"  motion {motion:5.1f} px"
             sys.stdout.write("\r" + status.ljust(60))

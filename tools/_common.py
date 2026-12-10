@@ -1,4 +1,14 @@
-"""Shared helpers of the checkerboard capture and calibration tools (OpenCV)."""
+"""Shared helpers of the checkerboard capture and calibration tools (OpenCV).
+
+The tools are plain scripts of this folder, run from the repository's pixi env::
+
+    pixi run python tools/capture_checkerboard.py
+    pixi run python tools/calibrate_cams.py
+
+They import each other as sibling modules and the package as ``igris_c_teleop``.
+Captures and results go under the git-ignored ``<repo>/data`` (``data_path``), where
+the stream (``--target robot``) reads the served calibration from.
+"""
 
 from __future__ import annotations
 
@@ -7,29 +17,29 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, Mapping, Optional, Tuple
 
-from ..pipeline.config import PathLike, data_path, packaged_path
+from igris_c_teleop.link.pipeline.config import PathLike, data_path
 
-DEFAULT_TOOLS_CONFIG = "configs/calibration_tools.yaml"
+DEFAULT_TOOLS_CONFIG = Path(__file__).resolve().parent / "calibration_tools.yaml"
 
 
 def default_captures_root() -> Path:
-    """``data:captures``: where vr-link-capture-checkerboard writes its timestamped folders."""
+    """``data:captures``: where capture_checkerboard.py writes its timestamped folders."""
 
     return data_path("captures")
 
 
 def default_calibration_root() -> Path:
-    """``data:calibration``: calibrate-cams outputs and the served calibration files."""
+    """``data:calibration``: calibrate_cams.py outputs and the served calibration files."""
 
     return data_path("calibration")
 
 
 def load_tools_config(path: Optional[PathLike]) -> Tuple[Dict[str, Any], Path]:
-    """``calibration_tools.yaml`` (packaged default when ``path`` is None) -> (mapping, path)."""
+    """``calibration_tools.yaml`` (the one next to the tools when ``path`` is None) -> (mapping, path)."""
 
     import yaml
 
-    target = Path(path) if path else packaged_path(DEFAULT_TOOLS_CONFIG)
+    target = Path(path) if path else DEFAULT_TOOLS_CONFIG
     if not target.exists():
         raise FileNotFoundError(f"Missing config file: {target}")
     data = yaml.safe_load(target.read_text(encoding="utf-8"))
@@ -87,7 +97,13 @@ def put_label(image, text, origin, color=(255, 255, 255), scale=0.65):
     (text_width, text_height), baseline = cv2.getTextSize(text, font, scale, thickness)
     x, y = origin
     padding = 5
-    cv2.rectangle(image, (x - padding, y - text_height - padding), (x + text_width + padding, y + baseline + padding), (0, 0, 0), -1)
+    cv2.rectangle(
+        image,
+        (x - padding, y - text_height - padding),
+        (x + text_width + padding, y + baseline + padding),
+        (0, 0, 0),
+        -1,
+    )
     cv2.putText(image, text, (x, y), font, scale, color, thickness, cv2.LINE_AA)
 
 
@@ -100,7 +116,9 @@ def save_frame(output_dir: Path, frame, count: int, image_format: str) -> Path:
     return path
 
 
-def write_metadata(output_dir: Path, config: Mapping[str, Any], config_path: Path, saved_count: int, source: str) -> None:
+def write_metadata(
+    output_dir: Path, config: Mapping[str, Any], config_path: Path, saved_count: int, source: str = "usb"
+) -> None:
     metadata = {
         "created_at": datetime.now().isoformat(timespec="seconds"),
         "config_path": str(config_path),
@@ -136,6 +154,8 @@ def find_latest_capture_dir(resources_root: Path) -> Path:
 __all__ = [
     "DEFAULT_TOOLS_CONFIG",
     "camera_api_from_config",
+    "default_calibration_root",
+    "default_captures_root",
     "detect_checkerboard",
     "find_latest_capture_dir",
     "load_tools_config",

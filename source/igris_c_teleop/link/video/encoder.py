@@ -46,7 +46,13 @@ NAL_SPS = 7
 NAL_PPS = 8
 
 SW_ENCODER = "libx264"
-_ENCODER_ALIASES = {"sw": SW_ENCODER, "x264": SW_ENCODER, "nvenc": "h264_nvenc", "vaapi": "h264_vaapi", "qsv": "h264_qsv"}
+_ENCODER_ALIASES = {
+    "sw": SW_ENCODER,
+    "x264": SW_ENCODER,
+    "nvenc": "h264_nvenc",
+    "vaapi": "h264_vaapi",
+    "qsv": "h264_qsv",
+}
 
 # Per-encoder private options. ``forced-idr`` makes a forced I picture an IDR
 # with fresh parameter sets instead of a plain I slice.
@@ -147,7 +153,9 @@ def _import_av():
     try:
         import av  # noqa: WPS433 (lazy: the base package must import without PyAV)
     except ImportError as error:  # pragma: no cover - environment dependent
-        raise ImportError("PyAV is required for H.264 encoding: install the 'video' extra (pip install 'vr-link-schema[video]')") from error
+        raise ImportError(
+            "PyAV is required for H.264 encoding: it comes with this repository's pixi env (pixi install)"
+        ) from error
     return av
 
 
@@ -341,7 +349,9 @@ class EncoderWorker:
     caller knows which frame becomes the IDR.
     """
 
-    def __init__(self, encoder: H264Encoder, on_output: Callable[[EncodedAccessUnit], None], *, max_pending: int = 2) -> None:
+    def __init__(
+        self, encoder: H264Encoder, on_output: Callable[[EncodedAccessUnit], None], *, max_pending: int = 2
+    ) -> None:
         if max_pending < 1:
             raise ValueError("max_pending must be >= 1")
         self._encoder = encoder

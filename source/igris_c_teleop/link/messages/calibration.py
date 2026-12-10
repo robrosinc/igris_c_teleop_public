@@ -66,8 +66,14 @@ def _camera_to_dict(cam) -> Dict[str, Any]:
     if cam is None:
         raise ValueError("Calibration is missing a camera")
     out: Dict[str, Any] = {
-        "fx": cam.Fx(), "fy": cam.Fy(), "cx": cam.Cx(), "cy": cam.Cy(),
-        "k1": cam.K1(), "k2": cam.K2(), "k3": cam.K3(), "k4": cam.K4(),
+        "fx": cam.Fx(),
+        "fy": cam.Fy(),
+        "cx": cam.Cx(),
+        "cy": cam.Cy(),
+        "k1": cam.K1(),
+        "k2": cam.K2(),
+        "k3": cam.K3(),
+        "k4": cam.K4(),
     }
     out["r"] = [float(v) for v in cam.RAsNumpy()] if cam.RLength() else []
     return out

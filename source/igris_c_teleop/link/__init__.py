@@ -1,17 +1,18 @@
 """PC side of the headset link: VRS1 pose uplink and VRL2 downlink (video, calibration, robot state).
 
-``vr_link.types`` holds the decoded uplink data model and the ``VRDevice``
-interface; ``vr_link.network.tcp_device`` (also importable as
-``vr_link.tcp_device``) holds the VRS1 framing, the record builder/decoder and
-the TCP server-side receiver. The flatc binding lives beside this package as
-the flat module ``vr_link_generated``. Body-joint orientation conventions are
-the consumer's concern: pass a ``body_joint_adapter`` (see ``tcp_device``).
+``.types`` holds the decoded uplink data model and the ``VRDevice``
+interface; ``.network.tcp_device`` (also importable as ``.tcp_device``) holds
+the VRS1 framing, the record builder/decoder and the TCP server-side receiver.
+The flatc binding is the flat module ``vr_link_generated`` of the
+``thirdparty/vr_link`` submodule (the wire schema). Body-joint orientation
+conventions are the consumer's concern: pass a ``body_joint_adapter`` (see
+``tcp_device``).
 
 The downlink side (``messages``, ``network.tcp_server``, ``video``,
 ``sources``, ``pipeline``, ``network.dds``) and the stereo calibration
 package (``calibration``) are imported explicitly by their users; importing
-this package stays dependency-light (flatbuffers + numpy). See the
-repository README for the channel layout.
+this package stays dependency-light (flatbuffers + numpy). ``app/stream.py``
+is the process that runs the downlink.
 """
 
 from .network.tcp_device import (
@@ -30,7 +31,6 @@ from .network.tcp_device import (
 from .types import (
     BODY_JOINT_NAMES,
     HAND_KEYPOINT_COUNT,
-    XROBOT_BODY_JOINT_NAMES,
     ControllerInput,
     HandTrackingState,
     TrackedPose,
@@ -55,7 +55,6 @@ __all__ = [
     "VRS1_HEADER_SIZE",
     "VRS1_MAGIC",
     "VRS1_MAX_PAYLOAD_BYTES",
-    "XROBOT_BODY_JOINT_NAMES",
     "build_vr_state_record",
     "decode_vr_state_payload",
 ]

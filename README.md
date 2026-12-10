@@ -39,9 +39,9 @@ igris_c_teleop
         ├─ DDS    hand command            ──>  robot
         ├─ DDS    walk velocity (cmd_vel)  ──>  robot or inference node (thumbsticks)
         ├─ DDS    control-mode request    ──>  robot   (controller buttons)
-        └─ DDS    motion feedback         ──>  headset HUD (via vr-link-stream)
+        └─ DDS    motion feedback         ──>  headset HUD (via stream)
 
-vr-link-stream             robot camera + robot state  ──>  headset   (started by `pixi run teleop`)
+stream                     robot camera + robot state (DDS)  ──>  headset   (started by `pixi run teleop`)
 recorder (optional)        robot state, commands, camera frames (DDS, read only)  ──>  files   (`--record`)
 ```
 
@@ -91,9 +91,9 @@ reference frames arrive.
    ```bash
    pixi run --locked teleop -- --dds_namespace igris_c_IG00 --dds_domain_id 0 --target robot
    ```
-   `teleop` runs the producer and `vr-link-stream` (camera and robot state back to the headset)
+   `teleop` runs the producer and the stream (camera and robot state back to the headset)
    as two supervised processes; `--record` adds the recorder as a third (see [Recording](#recording)).
-   `--target` names what the session drives: `robot`, `usb`, `mujoco`, `isaac` or `shm`. Extra
+   `--target` names what the session drives: `robot`, `mujoco` or `isaac`. Extra
    arguments are passed to the producer.
 
    Match both settings to the inference profile and the robot bridge.
@@ -118,8 +118,14 @@ Variants:
 - **Simulator.** `--target mujoco` or `--target isaac`. Isaac defaults to v1 on
   `<ns>/teleop/retarget_frame` for compatibility with existing Isaac receivers.
   Use `--retarget_dds_version 2` when using Isaac with a v2 receiver.
+- **Camera calibration.** `--target robot` serves `data/calibration/igris_c_eyes_stereo.yaml`
+  (`data/` is git-ignored) to the headset; without the file the session runs but sends no
+  calibration. Create it on the machine the stereo camera is plugged into:
+  `pixi run python tools/capture_checkerboard.py`, then `pixi run python tools/calibrate_cams.py`.
+  The simulator targets compute the calibration from the camera model in
+  `source/igris_c_teleop/link/configs/stream.yaml`.
 - **Producer alone.** `pixi run producer -- --dds_namespace igris_c_<unit>` runs without
-  `vr-link-stream`, for debugging and for replaying a recording (`--replay_vrs1 <file>.vrs1`).
+  the stream, for debugging and for replaying a recording (`--replay_vrs1 <file>.vrs1`).
   It cannot run a live session with `vr_system` v2.2.0 or newer: the headset stays in Resuming.
 - **Recording playback.** `pixi run --locked replay -- path/to/recording.vrs1`
   plays back the pose on loopback in namespace `igris_c_replay`. It publishes
@@ -236,8 +242,9 @@ Rollback to the unshaped reference: `--no_converge --arm_hold off`. Single switc
 ## Submodule
 
 - `thirdparty/vr_link`: the wire schema shared with the headset app (`vr_link.fbs` and its
-  generated bindings). The TCP receiver, the `vr-link-stream` downlink sender and the DDS helpers
-  that used to live there are in `source/igris_c_teleop/link`.
+  generated bindings). The TCP receiver, the downlink sender and the DDS helpers that used to
+  live there are in `source/igris_c_teleop/link` (the stream process is
+  `source/igris_c_teleop/app/stream.py`), the camera calibration tools in `tools/`.
 
 ## License
 

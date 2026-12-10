@@ -1,4 +1,5 @@
 """DDS layer against a fake igris_c_sdk injected into sys.modules (no CycloneDDS needed)."""
+
 import sys
 import types
 
@@ -198,7 +199,9 @@ def test_channel_init_resolve_release(fake_sdk):
         DdsChannel.create(domain_id=1, namespace="", sdk=fake_sdk)
     with pytest.raises(ValueError):
         DdsChannel.create(domain_id=1, namespace="igris_c_x", topic_naming="ros", sdk=fake_sdk)
-    channel = DdsChannel.create(domain_id=3, namespace="igris_c_x", topic_naming="ros_compatible", config_uri="file:///x.xml", sdk=fake_sdk)
+    channel = DdsChannel.create(
+        domain_id=3, namespace="igris_c_x", topic_naming="ros_compatible", config_uri="file:///x.xml", sdk=fake_sdk
+    )
     assert _Factory.calls == [("Init", 3, "igris_c_x", "file:///x.xml", "naming:ros_compatible")]
     assert channel.resolve("lowstate") == "ns/lowstate"
     channel.release()
@@ -253,7 +256,9 @@ def test_start_state_subscriptions_only_for_needed_fields(fake_sdk):
     subs = start_state_subscriptions(channel, DdsStateTopics(), buffers, needed={"actual", "hand_command"})
     assert sorted(s.type_name for s in subs) == ["HandCmd", "LowState"]
     assert set(fake_sdk.registry) == {"LowStateSubscriber", "HandCmdSubscriber"}
-    fake_sdk.registry["HandCmdSubscriber"][0].callback(_HandCmd([(i, 0.5) for i in (11, 12, 13, 14, 15, 16, 21, 22, 23, 24, 25, 26)]))
+    fake_sdk.registry["HandCmdSubscriber"][0].callback(
+        _HandCmd([(i, 0.5) for i in (11, 12, 13, 14, 15, 16, 21, 22, 23, 24, 25, 26)])
+    )
     assert len(buffers.hand_command) == 1 and len(buffers.actual) == 0
     for sub in subs:
         sub.stop()
@@ -263,7 +268,9 @@ def test_start_state_subscriptions_only_for_needed_fields(fake_sdk):
 def test_reference_from_lowcmd_subscribes_lowcmd_into_the_reference_buffer(fake_sdk):
     channel = DdsChannel.create(domain_id=0, namespace="igris_c_x", sdk=fake_sdk)
     buffers = DdsStateBuffers()
-    subs = start_state_subscriptions(channel, DdsStateTopics(lowcmd="rt/lowcmd"), buffers, needed={REFERENCE_LOWCMD_KEY})
+    subs = start_state_subscriptions(
+        channel, DdsStateTopics(lowcmd="rt/lowcmd"), buffers, needed={REFERENCE_LOWCMD_KEY}
+    )
     assert [s.type_name for s in subs] == ["LowCmd"] and subs[0].topic == "rt/lowcmd"
     assert set(fake_sdk.registry) == {"LowCmdSubscriber"}  # no MasterArmState subscription
     fake_sdk.registry["LowCmdSubscriber"][0].callback(_LowCmd(3, 0, [(i, 0.5) for i in range(31)]))

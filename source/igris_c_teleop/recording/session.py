@@ -7,7 +7,7 @@ One ``tick`` per recorder period:
 * while a recording is open, one row with the newest robot state and the camera frames that arrived
   since the last tick is handed to the writer (never blocking);
 * ``recording/state`` is published on every change and once per ``state_period_s``, which is what
-  vr-link-stream shows on the headset.
+  the stream shows on the headset.
 
 No SDK here: the topic readers, the controller subscriber and the state publisher are passed in.
 """
@@ -44,7 +44,7 @@ class RecorderConfig:
     max_queue: int = DEFAULT_MAX_QUEUE
     min_free_gb: float = 5.0  # a recording does not start below this free space
     stop_free_gb: float = 1.0  # an open recording is closed below this free space
-    state_period_s: float = 0.1  # recording/state keepalive (vr-link-stream drops the flag after 1 s of silence)
+    state_period_s: float = 0.1  # recording/state keepalive (the stream drops the flag after 1 s of silence)
     controller_timeout_s: float = 1.0  # vr/controller silent this long: the toggle baseline is taken again
     disk_check_period_s: float = 1.0
     drain_timeout_s: float = 8.0  # shutdown waits this long for the writers

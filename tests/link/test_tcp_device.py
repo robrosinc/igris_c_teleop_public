@@ -304,9 +304,7 @@ def test_device_receives_vrs1_over_socket():
 
 
 def test_device_passes_adapter_through_advance():
-    state = _receive_one(
-        tcp.TcpVRDevice(host="127.0.0.1", port=0, body_joint_adapter=_swap_wx), _vrs1_record()
-    )
+    state = _receive_one(tcp.TcpVRDevice(host="127.0.0.1", port=0, body_joint_adapter=_swap_wx), _vrs1_record())
     assert state is not None and state.connected
     assert state.body_joints[0].quat_wxyz == pytest.approx((0.0, 1.0, 0.0, 0.0), abs=1e-6)
     assert state.head.quat_wxyz == pytest.approx((1.0, 0.0, 0.0, 0.0), abs=1e-6)
@@ -319,8 +317,9 @@ def test_teleop_state_round_trips_and_defaults_to_unknown():
     )
     assert tcp.decode_vr_state_payload(record[8:], timestamp=0.0).teleop_state is types.TeleopState.RESUMING
     # UNKNOWN leaves the field at its default: byte-identical to a pre-2.1 record.
-    assert tcp.build_vr_state_record(_joints(), valid_mask=ALL_VALID_MASK, timestamp_ns=1, teleop_state=types.TeleopState.UNKNOWN) == \
-        tcp.build_vr_state_record(_joints(), valid_mask=ALL_VALID_MASK, timestamp_ns=1)
+    assert tcp.build_vr_state_record(
+        _joints(), valid_mask=ALL_VALID_MASK, timestamp_ns=1, teleop_state=types.TeleopState.UNKNOWN
+    ) == tcp.build_vr_state_record(_joints(), valid_mask=ALL_VALID_MASK, timestamp_ns=1)
     assert types.TeleopState.from_wire(99) is types.TeleopState.UNKNOWN
     assert [s.value for s in types.TeleopState] == [0, 1, 2, 3, 4, 5]
 
@@ -328,13 +327,18 @@ def test_teleop_state_round_trips_and_defaults_to_unknown():
 def test_resume_count_round_trips_and_defaults_to_none():
     assert tcp.decode_vr_state_payload(_vrs1_record()[8:], timestamp=0.0).resume_count == 0
     record = tcp.build_vr_state_record(
-        _joints(), valid_mask=ALL_VALID_MASK, timestamp_ns=1, teleop_state=types.TeleopState.RESUMING, resume_count=2**31 - 1
+        _joints(),
+        valid_mask=ALL_VALID_MASK,
+        timestamp_ns=1,
+        teleop_state=types.TeleopState.RESUMING,
+        resume_count=2**31 - 1,
     )
     decoded = tcp.decode_vr_state_payload(record[8:], timestamp=0.0)
     assert decoded.resume_count == 2**31 - 1 and decoded.teleop_state is types.TeleopState.RESUMING
     # 0 leaves the field at its default: byte-identical to a record from a sender without it.
-    assert tcp.build_vr_state_record(_joints(), valid_mask=ALL_VALID_MASK, timestamp_ns=1, resume_count=0) == \
-        tcp.build_vr_state_record(_joints(), valid_mask=ALL_VALID_MASK, timestamp_ns=1)
+    assert tcp.build_vr_state_record(
+        _joints(), valid_mask=ALL_VALID_MASK, timestamp_ns=1, resume_count=0
+    ) == tcp.build_vr_state_record(_joints(), valid_mask=ALL_VALID_MASK, timestamp_ns=1)
 
 
 def test_source_timestamp_is_the_wire_value_not_the_receive_time():

@@ -1,4 +1,5 @@
 """VRL2 framing: golden prefix, stream splitting/resync, Envelope round-trips."""
+
 import struct
 
 import pytest
@@ -38,7 +39,13 @@ def test_frame_rejects_empty_and_oversize_payloads():
 def test_envelope_round_trip_carries_timestamps_and_kind():
     payload = build_signals_payload(SignalsSample(True, SourceKind.MUJOCO), seq=7, wall_ns=123, sim_ns=456)
     env = parse_envelope(payload)
-    assert (env.schema_version, env.seq, env.wall_ns, env.sim_ns, env.kind) == (SCHEMA_VERSION, 7, 123, 456, MessageKind.SIGNALS)
+    assert (env.schema_version, env.seq, env.wall_ns, env.sim_ns, env.kind) == (
+        SCHEMA_VERSION,
+        7,
+        123,
+        456,
+        MessageKind.SIGNALS,
+    )
     assert decode_signals(env) == SignalsSample(True, SourceKind.MUJOCO)
 
 
@@ -62,7 +69,7 @@ def test_record_reader_splits_and_reassembles_partial_chunks():
     reader = RecordReader()
     out = []
     for i in range(0, len(stream), 5):
-        out.extend(reader.feed(stream[i:i + 5]))
+        out.extend(reader.feed(stream[i : i + 5]))
     assert out == payloads and reader.pending_bytes == 0 and reader.framing_errors == 0
 
 
@@ -79,19 +86,31 @@ def test_record_reader_resyncs_after_garbage_and_bad_length():
 
 
 def test_signals_carry_the_producer_feedback_and_default_idle():
-    full = SignalsSample(True, SourceKind.ROBOT, converging=True, converge_progress=0.5, arm_hold_left=True, arm_hold_right=False)
+    full = SignalsSample(
+        True, SourceKind.ROBOT, converging=True, converge_progress=0.5, arm_hold_left=True, arm_hold_right=False
+    )
     env = parse_envelope(build_signals_payload(full, seq=1, wall_ns=2))
     decoded = decode_signals(env)
     assert decoded.converging and decoded.converge_progress == 0.0  # deprecated: never encoded, always 0 on the wire
-    assert decoded.arm_hold_left and not decoded.arm_hold_right and decoded.recording and decoded.source is SourceKind.ROBOT
+    assert (
+        decoded.arm_hold_left
+        and not decoded.arm_hold_right
+        and decoded.recording
+        and decoded.source is SourceKind.ROBOT
+    )
     idle = decode_signals(parse_envelope(build_signals_payload(SignalsSample(), seq=1, wall_ns=2)))
     assert idle == SignalsSample()
 
 
 def test_signals_carry_the_converged_resume_count():
-    echoed = decode_signals(parse_envelope(build_signals_payload(SignalsSample(converged_resume_count=2**31 - 1), seq=1, wall_ns=2)))
+    echoed = decode_signals(
+        parse_envelope(build_signals_payload(SignalsSample(converged_resume_count=2**31 - 1), seq=1, wall_ns=2))
+    )
     assert echoed.converged_resume_count == 2**31 - 1 and not echoed.converging
-    assert decode_signals(parse_envelope(build_signals_payload(SignalsSample(), seq=1, wall_ns=2))).converged_resume_count == 0
+    assert (
+        decode_signals(parse_envelope(build_signals_payload(SignalsSample(), seq=1, wall_ns=2))).converged_resume_count
+        == 0
+    )
 
 
 def test_signals_decoder_still_reads_progress_from_an_old_sender():
