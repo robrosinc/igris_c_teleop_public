@@ -201,10 +201,11 @@ igris_c_<unit>` (`--help` lists its options).
 The policy applies the reference without a rate limit of its own, so the producer shapes it
 before publishing. All of these are on by default:
 
-- **Convergence ramp** (`--no_converge`). On Start / Resume and when the robot enters low-level
-  control, the upper-body reference ramps from the robot's measured pose to the operator's pose
-  instead of jumping. The waist and leg reference is not ramped; `--converge_joints all` ramps
-  every joint.
+- **Convergence ramp** (`--no_converge`). On Start / Resume, when the headset's skeleton stream
+  comes back after a loss, and when the robot enters low-level control, the upper-body reference
+  ramps from the robot's measured pose to the operator's pose instead of jumping. The waist and
+  leg reference is not ramped; `--converge_joints all` ramps every joint.
+  `--no_reconnect_converge` removes the stream-loss case.
 - **Resume anchor** (`--no_resume_anchor`). A turn or a walk the operator made while paused is
   not passed to the robot.
 - **Arm hold** (`--arm_hold off`). An arm whose bare hand leaves the headset's tracking view is
@@ -223,7 +224,8 @@ Before the first use on hardware, and after bumping a submodule or the SDK wheel
 1. `pixi run check-env` passes.
 2. With the headset **Active**, the inference node reports ready. Use `--measure_fps` to log
    the publication rate, about 52 Hz.
-   Publishing stops on headset disconnect and resumes on reconnect.
+   Publishing stops on headset disconnect and resumes on reconnect: the log shows
+   `convergence ramp started (skeleton (re)connected)` and the arms do not jump.
 3. Torque off: the hand command arrives on the bridge at 100 Hz; each controller button sends
    exactly one control-mode request per press.
 4. Torque on, safe posture: Pause the headset, move the arms away, Resume. The arms move
@@ -239,7 +241,7 @@ Before the first use on hardware, and after bumping a submodule or the SDK wheel
 7. Viewer: with `--measure_fps` the log still reports `loop` about 100 Hz with the window open.
 
 Rollback to the unshaped reference: `--no_converge --arm_hold off`. Single switches:
-`--converge_joints all` (whole-body ramp), `--no_resume_anchor`, `--no_source_timing`,
+`--converge_joints all` (whole-body ramp), `--no_reconnect_converge`, `--no_resume_anchor`, `--no_source_timing`,
 `--no_viewer`, `--walk_stream_idle` (zero `cmd_vel` while Active and idle).
 
 ## Submodule

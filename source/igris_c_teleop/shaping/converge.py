@@ -41,8 +41,13 @@ Triggers (each starts, or restarts, the ramp):
 * the headset reports ``TeleopState.RESUMING`` after any other state, or with
   a new ``resume_count`` (first Start and every Resume; the uplink
   ``Control.teleop_state`` / ``resume_id`` fields);
-* the skeleton (re)connects while the headset sends no ``teleop_state``
-  (pre-2.1 headsets; connection edge is the only start signal they give);
+* the skeleton (re)connects: the first complete record after none (uplink
+  silent for longer than the stale timeout, a new TCP connection, a producer
+  restart), in whatever state the headset reports. Everything was reset when
+  the skeleton was lost, so without this the reference of a headset that stayed
+  Active jumps to the live pose. ``reconnect_trigger=False`` restores the rule
+  before 2026-12-10: only a headset that sends no ``teleop_state`` (pre-2.1)
+  triggers on the connection edge;
 * the robot enters the low-level family (``ROBOT_STATE_LOW`` /
   ``ROBOT_STATE_WALK_LOW`` on the ``robotstate`` topic) from another mode,
   e.g. right B after a HOME preset while the headset stayed Active.
@@ -60,7 +65,15 @@ the ``resume_count`` of that request back (``ConvergeStatus.converged_resume_cou
 does not count; it echoes the id of the RESUMING it saw start once no ramp runs
 and no trigger waits while the headset still reports that id in RESUMING. A
 disabled gate (``--no_converge``) echoes at once. The echo is cleared when the
-skeleton is lost.
+skeleton is lost. A reconnection takes the id of its first record as the
+request, and that id is echoed in ACTIVE as well once the reconnection ramp
+ended: the headset reads an ACTIVE stream without its echo as "the producer
+lost my stream" (link warning, then auto pause).
+
+Hand command across a skeleton loss: with ``reconnect_trigger`` the rate
+limiter keeps its last output, so the reconnection ramp moves the hands from
+the command they were last given (nothing is published while the skeleton is
+lost, the hands hold it) instead of adopting the live command at once.
 """
 
 from __future__ import annotations
@@ -82,6 +95,7 @@ DEFAULT_LOW_LEVEL_MODES: frozenset[int] = frozenset({3, 6})
 
 TRIGGER_RESUME = "teleop_state RESUMING"
 TRIGGER_CONNECT = "skeleton connected (no teleop_state from this headset)"
+TRIGGER_RECONNECT = "skeleton (re)connected"
 TRIGGER_LOW_LEVEL = "robot entered low-level control"
 
 
@@ -245,6 +259,7 @@ class ConvergeGate:
         model=None,
         foot_bodies: tuple[str, str] = DEFAULT_FOOT_BODIES,
         ramp_indices=None,
+        reconnect_trigger: bool = True,
     ) -> None:
         # hinge_indices: qpos indices of all hinges, in LowState order. ramp_indices: the ones the ramp shapes
         # (None = all); the other hinges stay at the live reference.
@@ -265,6 +280,8 @@ class ConvergeGate:
         self.enabled = bool(enabled)
         self.settle_tol = float(settle_tol)
         self.in_step = bool(in_step)
+        # Every skeleton connection edge starts the ramp (False: only for a headset without teleop_state).
+        self.reconnect_trigger = bool(reconnect_trigger)
         # Root follows the joint ramp only with a model (feet-anchored) and only when a ramped joint lies between
         # the root and a foot; otherwise the root stays live.
         root = None if model is None else FeetAnchoredRoot(model, foot_bodies)
@@ -303,8 +320,9 @@ class ConvergeGate:
     def reset(self) -> None:
         """Skeleton lost: drop the ramp, a waiting trigger, the held reference, the headset-state memory and the echo.
 
-        A reconnect in RESUMING triggers again; the echo restarts at 0 so a headset that
-        restarted cannot read the id of an earlier session as its own.
+        The reconnection triggers again; the echo restarts at 0 so a headset that
+        restarted cannot read the id of an earlier session as its own. With ``reconnect_trigger``
+        the hand limiter keeps its last output: the reconnection ramp starts the hands there.
         """
 
         self._ramp = None
@@ -313,7 +331,8 @@ class ConvergeGate:
         self._resume_edge.reset()
         self._resume_request = 0
         self._converged_resume_count = 0
-        self._hand.reset()
+        if not self.reconnect_trigger:
+            self._hand.reset()
 
     def _triggers(
         self, teleop_state: TeleopState, connected_edge: bool, robot_mode: int | None, resume_count: int
@@ -324,6 +343,11 @@ class ConvergeGate:
             self._resume_request = resume_count
         elif connected_edge and teleop_state == TeleopState.UNKNOWN:
             found.append(TRIGGER_CONNECT)
+        elif connected_edge and self.reconnect_trigger:
+            # Not RESUMING (that is the branch above): the headset kept its state across the loss, or this
+            # producer started under a running headset. Its id becomes the request to echo once the ramp ended.
+            found.append(TRIGGER_RECONNECT)
+            self._resume_request = resume_count
         if robot_mode is not None:
             entering = (
                 robot_mode in self.low_level_modes
@@ -454,9 +478,16 @@ class ConvergeGate:
         )
 
     def _acknowledge(self, teleop_state: TeleopState, resume_count: int) -> None:
-        """Echo the id of the RESUMING this gate saw start once nothing shapes or holds the reference any more."""
+        """Echo the id of the request this gate saw start once nothing shapes or holds the reference any more.
 
-        if resume_count == 0 or teleop_state != TeleopState.RESUMING or resume_count != self._resume_request:
+        The request is a RESUMING edge, or a reconnection (then the headset may already be ACTIVE: without
+        the echo it reports the pose stream as unanswered).
+        """
+
+        if resume_count == 0 or resume_count != self._resume_request:
+            return
+        answering = (TeleopState.RESUMING, TeleopState.ACTIVE) if self.reconnect_trigger else (TeleopState.RESUMING,)
+        if teleop_state not in answering:
             return
         if self._ramp is not None or self._pending is not None:
             return
@@ -490,6 +521,7 @@ __all__ = [
     "DEFAULT_LOW_LEVEL_MODES",
     "TRIGGER_CONNECT",
     "TRIGGER_LOW_LEVEL",
+    "TRIGGER_RECONNECT",
     "TRIGGER_RESUME",
     "UPPER_BODY_JOINT_KEYWORDS",
     "ConvergeGate",

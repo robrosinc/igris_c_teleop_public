@@ -316,6 +316,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--no_converge", action="store_true", help="Disable the ramp: the reference jumps to the operator as before."
     )
     converge.add_argument(
+        "--no_reconnect_converge",
+        action="store_true",
+        help="Do not treat a skeleton (re)connection like a resume (the rule before 2026-12-10): a headset that stayed "
+        "Active while its stream was lost for longer than --stale_timeout then gets no ramp, no operator frame "
+        "re-anchoring, no hand rate limit and no resume id echo, and the reference jumps to the live pose.",
+    )
+    converge.add_argument(
         "--converge_seconds",
         type=float,
         default=1.0,
@@ -509,12 +516,13 @@ def main(argv: list[str] | None = None) -> int:
         in_step=not args.converge_per_joint,
         model=None if args.no_converge_root else gmr.model,
         ramp_indices=converge_qpos_indices(gmr.model, args.converge_joints),
+        reconnect_trigger=not args.no_reconnect_converge,
     )
     anchor = OperatorFrameAnchor(enabled=not args.no_resume_anchor)
     logger.info(
         "GMR %s: nq=%d dof=%d keybodies=%d; neck override -> qpos%s (ranges %s); fingers=%s; arm hold %s (release after %.2f s, %.2f rad/s); "
         "convergence ramp %s (%s: %d of %d joints, %.1f s, %.2f rad/s cap, hand %.2f/s, LowState max age %.2f s, "
-        "joints %s, root %s); resume anchor %s",
+        "joints %s, root %s); resume anchor %s; reconnection %s",
         args.robot,
         builder.nq,
         builder.dof_count,
@@ -538,6 +546,7 @@ def main(argv: list[str] | None = None) -> int:
         "per joint (--converge_per_joint)" if args.converge_per_joint else "in step",
         "feet-anchored" if converge.root_follows_ramp else "live",
         "on" if anchor.enabled else "off (--no_resume_anchor)",
+        "handled like a resume" if converge.reconnect_trigger else "not handled (--no_reconnect_converge)",
     )
 
     # Init order: viewer (unless --no_viewer) -> DDS channel -> service client (before any other reader) -> hand publisher ->
@@ -778,8 +787,12 @@ def main(argv: list[str] | None = None) -> int:
                 # A Start/Resume keeps the operator's heading and position where the last retargeted skeleton had them
                 # (one rigid horizontal transform, re-fixed on the resume edge), so the reference shows no jump for a
                 # turn or a walk made while paused. Posture differences are left to the convergence ramp below.
+                # A skeleton reconnection is handled the same way: the headset may have stayed Active across the loss.
                 human = anchor.update(
-                    build_human_data(state), teleop_state=state.teleop_state, resume_count=state.resume_count
+                    build_human_data(state),
+                    teleop_state=state.teleop_state,
+                    resume_count=state.resume_count,
+                    connected_edge=connected_edge and converge.reconnect_trigger,
                 )
                 qpos = gmr.retarget(human, offset_to_ground=True)
                 window_ik_seconds += time.perf_counter() - ik_start
