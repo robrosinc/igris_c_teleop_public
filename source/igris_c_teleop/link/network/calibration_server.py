@@ -13,9 +13,11 @@ connection closed.
 The payload comes from a *provider*, a zero-argument callable returning the
 calibration mapping, evaluated on every request so simulators can answer
 with their live camera model. A provider that raises (for example
-:class:`LatestValueProvider` before its first ``set``) makes the server close
-the connection without a reply; the headset then reports a failed request
-and keeps NEXT disabled, which is the intended "not ready yet" behaviour.
+:class:`LatestValueProvider` before its first ``set``, or a file provider
+whose file is missing) is answered with ``Hello`` and a
+``CalibrationUnavailable`` carrying the reason (3.1, :func:`unavailable_reason`).
+A 3.0 headset ignores that record and reports a failed request, as it did when
+the server closed without a reply.
 """
 
 from __future__ import annotations
@@ -25,10 +27,16 @@ import os
 import socket
 import threading
 from pathlib import Path
-from typing import Any, Callable, Dict, Mapping, Optional, Union
+from typing import Any, Callable, Dict, Mapping, Optional, Tuple, Union
 
-from ..calibration.schema import CalibrationError, validate_calibration
-from ..messages.calibration import build_calibration_payload, decode_calibration
+from ..calibration.schema import CalibrationError, CalibrationNotConfigured, CalibrationNotReady, validate_calibration
+from ..messages.calibration import (
+    CalibrationUnavailableReason,
+    build_calibration_payload,
+    build_calibration_unavailable_payload,
+    decode_calibration,
+    decode_calibration_unavailable,
+)
 from ..messages.downlink import DownlinkKind, build_hello_payload, decode_hello, parse_downlink
 from ..messages.framing import HEADER_SIZE, PROTOCOL_MAJOR, FramingError, ProtocolMismatch, RecordReader, frame_payload
 from ..messages.uplink import (
@@ -61,7 +69,7 @@ def static_provider(cal: Mapping[str, Any]) -> CalibrationProvider:
 class LatestValueProvider:
     """Thread-safe holder filled by the producer thread, read by the server thread.
 
-    Raises :class:`CalibrationError` until :meth:`set` has been called once.
+    Raises :class:`CalibrationNotReady` until :meth:`set` has been called once.
     """
 
     def __init__(self) -> None:
@@ -85,7 +93,7 @@ class LatestValueProvider:
     def __call__(self) -> Dict[str, Any]:
         with self._lock:
             if self._value is None:
-                raise CalibrationError("calibration not available yet")
+                raise CalibrationNotReady("calibration not available yet")
             return dict(self._value)
 
 
@@ -129,6 +137,49 @@ def json_file_provider(
     return provider
 
 
+def not_configured_provider(detail: str) -> CalibrationProvider:
+    """Provider for a PC without a calibration source: every request is answered ``NotConfigured``."""
+
+    def provider() -> Mapping[str, Any]:
+        raise CalibrationNotConfigured(detail)
+
+    return provider
+
+
+_DETAIL_MAX_CHARS = 200
+
+
+def unavailable_reason(error: BaseException) -> Tuple[CalibrationUnavailableReason, str]:
+    """``(reason, detail)`` of the ``CalibrationUnavailable`` reply for a provider failure."""
+
+    detail = str(error) or type(error).__name__
+    if isinstance(error, CalibrationNotConfigured):
+        reason = CalibrationUnavailableReason.NOT_CONFIGURED
+    elif isinstance(error, CalibrationNotReady):
+        reason = CalibrationUnavailableReason.NOT_READY
+    elif isinstance(error, FileNotFoundError):
+        reason = CalibrationUnavailableReason.FILE_MISSING
+        # The file name only: the reply is shown on the headset, the full path stays in this PC's log.
+        detail = f"{Path(str(error.filename)).name if error.filename else 'calibration file'} does not exist"
+    elif isinstance(error, (CalibrationError, OSError, KeyError, TypeError, ValueError)) or type(
+        error
+    ).__module__.startswith("yaml"):
+        reason = CalibrationUnavailableReason.FILE_INVALID
+    else:
+        reason = CalibrationUnavailableReason.UNKNOWN
+        detail = type(error).__name__
+    return reason, detail[:_DETAIL_MAX_CHARS]
+
+
+class CalibrationUnavailable(CalibrationError):
+    """The server answered a request with ``CalibrationUnavailable`` (client side)."""
+
+    def __init__(self, reason: CalibrationUnavailableReason, detail: str = "") -> None:
+        super().__init__(f"the PC has no calibration ({reason.name}){': ' + detail if detail else ''}")
+        self.reason = reason
+        self.detail = detail
+
+
 # --- server ---------------------------------------------------------------------
 
 
@@ -151,7 +202,8 @@ class CalibrationServer:
         self._thread: Optional[threading.Thread] = None
         self._stop = threading.Event()
         self.served_count = 0
-        self.failed_count = 0
+        self.failed_count = 0  # requests without a Calibration (refused, provider failure, send failure)
+        self.unavailable_count = 0  # of those, answered with a CalibrationUnavailable
 
     @property
     def port(self) -> int:
@@ -213,24 +265,29 @@ class CalibrationServer:
             return
         if not requested:
             logger.warning("Calibration: no CalibrationRequest from %s; responding anyway", addr[0])
+        now = wall_ns()
+        hello = build_hello_payload(seq=0, wall_ns=now)
+        unavailable: Optional[CalibrationUnavailableReason] = None
         try:
-            now = wall_ns()
-            hello = build_hello_payload(seq=0, wall_ns=now)
             payload = build_calibration_payload(self._provider(), seq=1, wall_ns=now)
-        except CalibrationError as error:
+        except Exception as error:  # every failure is answered with its reason (3.1)
+            unavailable, detail = unavailable_reason(error)
             self.failed_count += 1
-            logger.warning("Calibration: no payload for %s: %s", addr[0], error)
-            return
-        except Exception:
-            self.failed_count += 1
-            logger.exception("Calibration: provider failed for %s", addr[0])
-            return
+            if unavailable is CalibrationUnavailableReason.UNKNOWN:
+                logger.exception("Calibration: provider failed for %s", addr[0])
+            else:
+                logger.warning("Calibration: none for %s (%s): %s", addr[0], unavailable.name, error)
+            payload = build_calibration_unavailable_payload(unavailable, detail, seq=1, wall_ns=now)
         record = frame_payload(hello) + frame_payload(payload)
         try:
             conn.sendall(record)
         except OSError as error:
-            self.failed_count += 1
+            if unavailable is None:
+                self.failed_count += 1
             logger.error("Calibration: send to %s failed: %s", addr[0], error)
+            return
+        if unavailable is not None:
+            self.unavailable_count += 1
             return
         self.served_count += 1
         logger.info("Sent calibration (%d bytes) to %s:%d", len(record), addr[0], addr[1])
@@ -304,15 +361,20 @@ def request_calibration(host: str, port: int, *, timeout: float = 5.0) -> Dict[s
                     greeted = True
                 elif packet.kind is DownlinkKind.CALIBRATION:
                     return decode_calibration(packet)
+                elif packet.kind is DownlinkKind.CALIBRATION_UNAVAILABLE:
+                    raise CalibrationUnavailable(*decode_calibration_unavailable(packet))
     raise CalibrationError("calibration server closed the connection without a reply")
 
 
 __all__ = [
     "CalibrationProvider",
     "CalibrationServer",
+    "CalibrationUnavailable",
     "LatestValueProvider",
     "json_file_provider",
+    "not_configured_provider",
     "request_calibration",
     "static_provider",
+    "unavailable_reason",
     "yaml_file_provider",
 ]

@@ -2,10 +2,17 @@
 
 Port 9100 carries framed FlatBuffers downlink packets of vr_link protocol 3
 (Hello, Calibration once, then per frame State -> VideoFrame); port 9101
-answers a ``CalibrationRequest`` with a ``Calibration``. With
-``head_rgb.enable`` a second video stream (``VideoFrame.stream = HeadRgb``, the
-head colour camera's DDS topic) is encoded on its own thread and interleaved on
-9100 without State records.
+answers a ``CalibrationRequest`` with a ``Calibration`` or, when there is none
+to serve, a ``CalibrationUnavailable``. With ``head_rgb.enable`` a second video
+stream (``VideoFrame.stream = HeadRgb``, the head colour camera's DDS topic) is
+encoded on its own thread and interleaved on 9100 without State records.
+
+Since protocol 3.1 the headset may send on 9100 too (Hello, then
+``StreamControl``): the stereo video is left out while it asks for none (State
+records keep flowing) and the head stream runs only while it asks for it
+(``head_rgb.enable: request``). The producer's ``teleop/retarget_preview`` DDS
+samples are relayed as ``RetargetPreview`` records, and a discovery ``Beacon``
+is broadcast on UDP 9103 (``beacon`` section, ``--no-beacon``).
 
 The camera frames and the robot state always come from DDS; ``--target`` picks
 the ``targets.<name>`` overrides of the config file (calibration provider and
@@ -30,21 +37,32 @@ from __future__ import annotations
 import argparse
 import logging
 import signal
+import socket
 import threading
 from typing import List, Optional, Sequence
 
 from ..link.calibration.ideal import ideal_stereo_fisheye_from_focal, ideal_stereo_from_fovy
-from ..link.calibration.schema import CalibrationError
+from ..link.calibration.schema import CalibrationNotReady
+from ..link.messages.beacon import BeaconInfo
 from ..link.messages.video import VideoStream
+from ..link.network.beacon import BeaconSender
 from ..link.network.calibration_server import (
     CalibrationProvider,
     CalibrationServer,
     json_file_provider,
+    not_configured_provider,
     yaml_file_provider,
 )
 from ..link.network.tcp_server import DownlinkTcpServer
-from ..link.pipeline.config import EncoderConfig, PumpConfig, load_pump_config, resolve_config_path
-from ..link.pipeline.pump import StreamPump
+from ..link.pipeline.config import (
+    HEAD_RGB_MODES,
+    EncoderConfig,
+    PumpConfig,
+    load_pump_config,
+    parse_head_rgb_mode,
+    resolve_config_path,
+)
+from ..link.pipeline.pump import REQUEST_GATE, REQUEST_IGNORE, REQUEST_SUBSCRIBE, StreamPump
 from ..link.pipeline.robot_state import DdsStateBuffers, RobotStateAssembler, SignalsProvider
 from ..link.sources.dds_camera import DdsCameraSource
 from ..link.video.encoder import resolve_h264_encoder
@@ -63,6 +81,7 @@ class DdsRuntime:
             DdsChannel,
             MotionFeedbackSubscriber,
             RecordingStateSubscriber,
+            pinned_interfaces,
             start_state_subscriptions,
         )
         from ..link.utils.time_sync import StampedRingBuffer
@@ -87,6 +106,9 @@ class DdsRuntime:
         # arm_hold_* from the teleop producer's teleop/motion_feedback topic (messages.teleop_dds).
         self.recording_state = None
         self.motion_feedback = None
+        self.retarget_preview = None
+        self._sdk_topics = cfg.dds.topics
+        self.interface = pinned_interfaces(cfg.dds.config_uri)
         try:
             if cfg.signals.recording == "dds":
                 self.recording_state = RecordingStateSubscriber(self.channel.sdk, cfg.dds.topics.recording_state)
@@ -98,7 +120,19 @@ class DdsRuntime:
             self.close()
             raise
 
+    def start_preview_relay(self, server: DownlinkTcpServer) -> None:
+        """Relay the producer's ``teleop/retarget_preview`` samples to the headset as RetargetPreview records."""
+
+        from ..link.network.dds import RetargetPreviewSubscriber
+
+        self.retarget_preview = RetargetPreviewSubscriber(
+            self.channel.sdk, self._sdk_topics.retarget_preview, on_sample=server.send_preview
+        )
+        self.retarget_preview.start()
+
     def close(self) -> None:
+        if self.retarget_preview is not None:
+            self.retarget_preview.stop()
         if self.motion_feedback is not None:
             self.motion_feedback.stop()
         if self.recording_state is not None:
@@ -124,7 +158,11 @@ def build_head_source(cfg: PumpConfig, dds: DdsRuntime) -> DdsCameraSource:
 
 
 def build_head_pump(cfg: PumpConfig, dds: DdsRuntime, server: DownlinkTcpServer, *, verbose: bool) -> StreamPump:
-    """Video-only pump for ``VideoStream.HEAD_RGB``: no calibration, state or heartbeat providers."""
+    """Video-only pump for ``VideoStream.HEAD_RGB``: no calibration, state or heartbeat providers.
+
+    With ``head_rgb.enable: request`` it subscribes the camera topic and sends
+    only while the connected headset asks for the stream; with ``on`` always.
+    """
 
     head = cfg.head_rgb
     encoder_cfg = EncoderConfig(codec=cfg.encoder.codec, bitrate=head.bitrate, gop=head.gop, fps=head.fps)
@@ -135,7 +173,21 @@ def build_head_pump(cfg: PumpConfig, dds: DdsRuntime, server: DownlinkTcpServer,
         read_timeout=READ_TIMEOUT_SEC,
         verbose=verbose,
         stream_id=VideoStream.HEAD_RGB,
+        request_mode=REQUEST_SUBSCRIBE if head.on_request else REQUEST_IGNORE,
     )
+
+
+def calibration_not_configured_reason(cfg: PumpConfig) -> Optional[str]:
+    """Why this configuration has no calibration source, or None when it has one."""
+
+    cal = cfg.calibration
+    if not cal.enable:
+        return "calibration is disabled in the stream config (calibration.enable)"
+    if cal.provider == "yaml" and cal.yaml_path is None:
+        return "no calibration file is configured (calibration.yaml)"
+    if cal.provider == "json" and cal.json_path is None:
+        return "no calibration file is configured (calibration.json)"
+    return None
 
 
 def build_calibration_provider(cfg: PumpConfig, source: DdsCameraSource) -> Optional[CalibrationProvider]:
@@ -156,7 +208,7 @@ def build_calibration_provider(cfg: PumpConfig, source: DdsCameraSource) -> Opti
     def from_config():
         size = source.frame_size
         if size is None:
-            raise CalibrationError("source frame size unknown yet")
+            raise CalibrationNotReady("source frame size unknown yet")
         width, height = size
         rig = cal.ideal
         if rig.model == "fisheye_equidistant":
@@ -193,11 +245,19 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     p.add_argument("--max-fps", type=float, default=None, help="pace the stream to this rate (default: source rate)")
     p.add_argument(
         "--head-rgb",
-        choices=("on", "off"),
+        choices=HEAD_RGB_MODES,
         default=None,
-        help="override head_rgb.enable: the second video stream (VideoFrame.stream_id = HeadRgb) from the head "
-        "colour camera's DDS topic; needs a headset build that demultiplexes stream_id",
+        help="override head_rgb.enable: the second video stream (VideoFrame.stream = HeadRgb) from the head colour "
+        "camera's DDS topic. request = only while the headset asks for it (StreamControl, vr_link 3.1), on = always, "
+        "off = never",
     )
+    p.add_argument(
+        "--uplink-port",
+        type=int,
+        default=None,
+        help="override beacon.uplink_port: the producer's uplink port announced in the discovery beacon",
+    )
+    p.add_argument("--no-beacon", action="store_true", help="do not broadcast the discovery beacon (beacon.enable)")
     p.add_argument("-v", "--verbose", action="store_true", help="log every packet")
     return p.parse_args(argv)
 
@@ -216,8 +276,25 @@ def apply_overrides(cfg: PumpConfig, args: argparse.Namespace) -> PumpConfig:
     if args.dds_domain is not None:
         cfg.dds.domain_id = args.dds_domain
     if args.head_rgb is not None:
-        cfg.head_rgb.enable = args.head_rgb == "on"
+        cfg.head_rgb.mode = parse_head_rgb_mode(args.head_rgb)
+    if args.uplink_port is not None:
+        cfg.beacon.uplink_port = args.uplink_port
+    if args.no_beacon:
+        cfg.beacon.enable = False
     return cfg
+
+
+def build_beacon(cfg: PumpConfig, server: DownlinkTcpServer) -> BeaconSender:
+    """The discovery beacon of this configuration (host name unless ``beacon.name`` is set)."""
+
+    info = BeaconInfo(
+        name=cfg.beacon.name or socket.gethostname(),
+        source=cfg.signals.source,
+        downlink_port=server.port,
+        calibration_port=cfg.calibration.port,
+        uplink_port=cfg.beacon.uplink_port,
+    )
+    return BeaconSender(info, port=cfg.beacon.port, period_s=cfg.beacon.period_s, interfaces=cfg.beacon.interfaces)
 
 
 def main(argv: Optional[Sequence[str]] = None) -> None:
@@ -251,22 +328,37 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
         source = build_source(cfg, dds)
         provider = build_calibration_provider(cfg, source)
         server = DownlinkTcpServer(host=cfg.stream.host, port=cfg.stream.port, send_calibration=provider is not None)
-        calibration_server = None
-        if provider is not None:
-            calibration_server = CalibrationServer(
-                provider,
-                host=cfg.calibration.host,
-                port=cfg.calibration.port,
-                request_timeout=cfg.calibration.request_timeout,
-            )
+        # Port 9101 always answers (3.1): without a calibration source the reply is CalibrationUnavailable
+        # (NotConfigured), so the headset can say why instead of reporting a refused connection.
+        not_configured = calibration_not_configured_reason(cfg)
+        if provider is None:
+            logger.info("No calibration to serve: %s", not_configured or "no provider")
+        calibration_server = CalibrationServer(
+            provider or not_configured_provider(not_configured or "no calibration source on this PC"),
+            host=cfg.calibration.host,
+            port=cfg.calibration.port,
+            request_timeout=cfg.calibration.request_timeout,
+        )
         assembler = RobotStateAssembler(cfg.robot_state, cfg.tolerances, dds.buffers)
-        signals = SignalsProvider(cfg.signals, recording_state=dds.recording_state, motion_feedback=dds.motion_feedback)
+        signals = SignalsProvider(
+            cfg.signals,
+            recording_state=dds.recording_state,
+            motion_feedback=dds.motion_feedback,
+            dds_domain_id=cfg.dds.domain_id,
+            dds_namespace=cfg.dds.namespace,
+            dds_interface=dds.interface,
+        )
 
         server.start()
         closers.append(server.stop)
-        if calibration_server is not None:
-            calibration_server.start()
-            closers.append(calibration_server.stop)
+        calibration_server.start()
+        closers.append(calibration_server.stop)
+        if cfg.signals.retarget_preview == "dds":
+            dds.start_preview_relay(server)
+        if cfg.beacon.enable:
+            beacon = build_beacon(cfg, server)
+            beacon.start()
+            closers.append(beacon.stop)
 
         cfg.encoder.codec = resolve_h264_encoder(cfg.encoder.codec)
         has_state = not cfg.robot_state.is_empty()
@@ -284,6 +376,8 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
             # No frames (NO CAMERA target, camera down): keep the headset HUD fed with state-only records.
             robot_state_now=assembler.assemble if has_state else None,
             signals_now=signals.sample,
+            # A headset that does not want the video (StreamControl.eyes false) gets each frame's State alone.
+            request_mode=REQUEST_GATE,
         )
         if cfg.head_rgb.enable:
             head_pump = build_head_pump(cfg, dds, server, verbose=args.verbose)
@@ -298,11 +392,14 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
             head_thread.start()
             closers.append(lambda: head_thread.join(timeout=5.0))
             logger.info(
-                "head_rgb stream on %s (%dx%d, %s fps)",
+                "head_rgb stream from %s (%dx%d, %s fps): %s",
                 cfg.head_rgb.camera_topic,
                 cfg.head_rgb.width,
                 cfg.head_rgb.height,
                 cfg.head_rgb.fps,
+                "subscribed and sent only while the headset asks for it (StreamControl)"
+                if cfg.head_rgb.on_request
+                else "always sent",
             )
         logger.info(
             "Listening on %s:%d (target %s, encoder %s, robot_state %s). Waiting for headset...",

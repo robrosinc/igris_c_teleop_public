@@ -24,13 +24,16 @@ tcp:
   gop: 30
   encoder: "sw"
 
-# Second video stream (VideoFrame.stream_id = HeadRgb) from the head colour camera:
+# Second video stream (VideoFrame.stream = HeadRgb) from the head colour camera:
 # CompressedImage_ on <ns>/sensor/d435_color/compressed (frame_id "d435_color", 640x480,
-# 15 fps). Needs a headset build that demultiplexes stream_id; an older build would feed
-# these frames to its stereo decoder, so it stays off until that build is deployed.
-# Encoded with tcp.encoder.
+# 15 fps). Encoded with tcp.encoder.
+#   request = the topic is subscribed and frames are sent only while the connected headset
+#             asks for the stream (uplink StreamControl.head_rgb, vr_link 3.1). A headset
+#             that never asks (protocol 3.0) gets no head frames.
+#   on      = always subscribed and sent.    off = never.
+# true / false are read as on / off.
 head_rgb:
-  enable: false
+  enable: request
   camera_topic: "sensor/d435_color/compressed"   # bare name; the channel prefixes the namespace
   frame_id: ""              # drop samples whose header.frame_id differs (empty = accept all)
   resolution: [640, 480]    # frames are resized to this before encoding
@@ -38,11 +41,23 @@ head_rgb:
   bitrate: 2000000
   gop: 15
 
-# provider (and its source) is set per target below.
+# provider (and its source) is set per target below. Port 9101 listens in every case: without a
+# calibration to serve the reply is CalibrationUnavailable with the reason (vr_link 3.1).
 calibration:
   enable: true
   host: "0.0.0.0"
   port: 9101
+
+# Discovery beacon (vr_link 3.1): one downlink Beacon record per period as a UDP broadcast to
+# `port` on every IPv4 interface that is up, running and broadcast capable, except loopback.
+# It announces this PC's name and the three TCP ports so the headset can list it without a typed IP.
+beacon:
+  enable: true
+  port: 9103
+  period_s: 1.0
+  name: ""                  # shown on the headset; empty = this PC's host name
+  interfaces: []            # empty = all usable interfaces; names restrict it, e.g. [enp10s0]
+  uplink_port: 9102         # the producer's --pose_port (the launcher passes it)
 
 dds:
   domain_id: 0              # robot.yaml igris_c.network.cyclonedds.domain_id (or --dds-domain)
@@ -52,7 +67,7 @@ dds:
   camera_topic: "sensor/eyes_stereo/compressed"   # bare name; the channel prefixes the namespace
   frame_id: ""              # drop samples whose header.frame_id differs (empty = accept all)
   topics: {lowstate: lowstate, handstate: handstate, handcmd: handcmd, refstate: gmr/refstate, lowcmd: lowcmd,
-           recording_state: recording/state}
+           recording_state: recording/state, retarget_preview: teleop/retarget_preview}
   buffer_capacity: 512
 
 robot_state:
@@ -68,6 +83,7 @@ robot_state:
 signals:
   recording: dds            # the recorder's recording/state topic (--record); false when it is silent for 1 s
   motion_feedback: dds      # the producer's teleop/motion_feedback -> Signals.converging / arm_hold_* (idle when silent for 1 s)
+  retarget_preview: dds     # the producer's teleop/retarget_preview -> RetargetPreview records (vr_link 3.1); none = no relay
 
 targets:
   robot:

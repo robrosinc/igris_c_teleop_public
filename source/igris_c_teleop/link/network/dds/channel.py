@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from pathlib import Path
 from typing import Optional
 
@@ -26,6 +27,28 @@ def resolve_config_uri(raw: Optional[str], *, base_dir: Optional[Path] = None) -
     if not path.is_absolute() and base_dir is not None:
         path = Path(base_dir) / path
     return f"file://{os.path.abspath(path)}"
+
+
+_INTERFACE_NAME = re.compile(r"<NetworkInterface\b[^>]*\bname\s*=\s*[\"']([^\"']+)[\"']")
+
+
+def pinned_interfaces(config_uri: str = "") -> str:
+    """Network interface names the CycloneDDS configuration pins DDS to, comma separated ("" = not pinned).
+
+    Reads ``config_uri`` (or ``$CYCLONEDDS_URI`` when it is empty): inline XML,
+    or a ``file://`` URI / path whose file is read. Best effort for the
+    headset's link page: anything unreadable gives "".
+    """
+
+    text = str(config_uri or os.environ.get("CYCLONEDDS_URI", "")).strip()
+    if not text:
+        return ""
+    if not text.startswith("<"):
+        try:
+            text = Path(text[len("file://") :] if text.startswith("file://") else text).read_text(errors="replace")
+        except OSError:
+            return ""
+    return ",".join(dict.fromkeys(_INTERFACE_NAME.findall(text)))
 
 
 class DdsChannel:

@@ -20,12 +20,22 @@ def test_target_defaults_to_robot_and_rejects_removed_targets():
 
 def test_head_rgb_flag_overrides_the_config_and_defaults_to_the_file():
     base = config.load_pump_config(config.default_config_path(), "isaac")
-    assert not base.head_rgb.enable
-    assert not apply_overrides(base, parse_args(["--target", "isaac"])).head_rgb.enable
-    assert apply_overrides(base, parse_args(["--target", "isaac", "--head-rgb", "on"])).head_rgb.enable
-    assert not apply_overrides(base, parse_args(["--target", "isaac", "--head-rgb", "off"])).head_rgb.enable
+    assert base.head_rgb.mode == "request"
+    assert apply_overrides(base, parse_args(["--target", "isaac"])).head_rgb.mode == "request"
+    on = apply_overrides(base, parse_args(["--target", "isaac", "--head-rgb", "on"])).head_rgb
+    assert on.mode == "on" and on.enable and not on.on_request
+    off = apply_overrides(base, parse_args(["--target", "isaac", "--head-rgb", "off"])).head_rgb
+    assert off.mode == "off" and not off.enable
+    assert apply_overrides(base, parse_args(["--target", "isaac", "--head-rgb", "request"])).head_rgb.on_request
     with pytest.raises(SystemExit):
         parse_args(["--target", "isaac", "--head-rgb", "yes"])
+
+
+def test_beacon_overrides():
+    base = config.load_pump_config(config.default_config_path(), "robot")
+    assert apply_overrides(base, parse_args([])).beacon.enable
+    cfg = apply_overrides(base, parse_args(["--no-beacon", "--uplink-port", "9202"]))
+    assert not cfg.beacon.enable and cfg.beacon.uplink_port == 9202
 
 
 def test_other_overrides_still_apply():

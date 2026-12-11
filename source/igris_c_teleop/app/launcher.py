@@ -131,11 +131,15 @@ def parse_args(argv: Sequence[str] | None = None) -> tuple[argparse.Namespace, l
     stream.add_argument("--stream_max_fps", type=float, default=None, help="Stream --max-fps.")
     stream.add_argument(
         "--head_rgb",
-        choices=("on", "off"),
+        choices=("request", "on", "off"),
         default=None,
-        help="Stream --head-rgb: the second video stream (head colour camera, VideoFrame.stream_id = "
-        "HeadRgb) on top of the config file's head_rgb.enable (packaged config: off). Needs a headset build "
-        "that demultiplexes stream_id.",
+        help="Stream --head-rgb: the second video stream (head colour camera, VideoFrame.stream = HeadRgb) on top "
+        "of the config file's head_rgb.enable (packaged config: request = only while the headset asks for it).",
+    )
+    stream.add_argument(
+        "--no_beacon",
+        action="store_true",
+        help="Stream --no-beacon: no discovery broadcast on UDP 9103 (the headset then needs the PC's IP typed in).",
     )
     stream.add_argument("--no_stream", action="store_true", help="Producer only (same as pixi run producer).")
     stream.add_argument(
@@ -234,6 +238,12 @@ def build_commands(
             stream_argv += ["--max-fps", str(args.stream_max_fps)]
         if args.head_rgb:
             stream_argv += ["--head-rgb", args.head_rgb]
+        if args.no_beacon:
+            stream_argv.append("--no-beacon")
+        pose_port = _option_value(producer_args, "--pose_port")
+        if pose_port is not None:
+            # The beacon announces the producer's uplink port; keep it equal to a non-default --pose_port.
+            stream_argv += ["--uplink-port", pose_port]
         commands.append(ChildCommand(STREAM_CHILD, stream_argv, dict(child_env)))
 
     producer_argv = [

@@ -111,6 +111,18 @@ class ControllerInput:
 
 
 @dataclass(frozen=True)
+class PreviewTracking:
+    """Live measurement for the retarget preview (wire ``OperatorState.preview``, vr_link 3.1).
+
+    Same conventions as the main skeleton and head. Display only: it must
+    never reach the robot's reference path.
+    """
+
+    body_joints: tuple[TrackedPose, ...]  # 24 entries in BODY_JOINT_NAMES order
+    head: TrackedPose = TrackedPose()
+
+
+@dataclass(frozen=True)
 class VRInputState:
     """Single snapshot of VR tracking input.
 
@@ -163,6 +175,10 @@ class VRInputState:
     # Each record carries a new value, also the frozen snapshots re-sent while
     # Paused. 0 = the source provides none.
     source_timestamp_ns: int = 0
+
+    # Preview input (3.1); None when the headset shows no preview. A record may carry only this
+    # (``body_joints`` empty: the headset is Stopped and has nothing for the robot).
+    preview: PreviewTracking | None = None
 
 
 class VRDevice(ABC):

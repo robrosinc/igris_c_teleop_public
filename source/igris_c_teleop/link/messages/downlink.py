@@ -25,6 +25,10 @@ class DownlinkKind(enum.IntEnum):
     STATE = _fb.Message.State
     VIDEO_FRAME = _fb.Message.VideoFrame
     CALIBRATION = _fb.Message.Calibration
+    # 3.1
+    RETARGET_PREVIEW = _fb.Message.RetargetPreview
+    CALIBRATION_UNAVAILABLE = _fb.Message.CalibrationUnavailable
+    BEACON = _fb.Message.Beacon
 
 
 @dataclass(frozen=True)

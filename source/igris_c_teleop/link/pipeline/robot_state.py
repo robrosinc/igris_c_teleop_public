@@ -188,6 +188,7 @@ class RobotStateAssembler:
 
 RECORDING_SOURCES = ("dds", "none")
 MOTION_FEEDBACK_SOURCES = ("dds", "none")
+RETARGET_PREVIEW_SOURCES = ("dds", "none")
 DDS_RECORDING_MAX_AGE_S = 1.0
 DDS_MOTION_FEEDBACK_MAX_AGE_S = 1.0
 
@@ -199,12 +200,16 @@ class SignalsSpec:
     recording: Literal["dds", "none"] = "none"
     # dds: the teleop producer's teleop/motion_feedback topic -> Signals.converging / arm_hold_*.
     motion_feedback: Literal["dds", "none"] = "none"
+    # dds: the teleop producer's teleop/retarget_preview topic, relayed as RetargetPreview records (3.1).
+    retarget_preview: Literal["dds", "none"] = "none"
 
     def validate(self) -> "SignalsSpec":
         if self.recording not in RECORDING_SOURCES:
             raise ValueError(f"signals.recording: unknown source {self.recording!r}")
         if self.motion_feedback not in MOTION_FEEDBACK_SOURCES:
             raise ValueError(f"signals.motion_feedback: unknown source {self.motion_feedback!r}")
+        if self.retarget_preview not in RETARGET_PREVIEW_SOURCES:
+            raise ValueError(f"signals.retarget_preview: unknown source {self.retarget_preview!r}")
         return self
 
 
@@ -229,10 +234,17 @@ class SignalsProvider:
         motion_feedback=None,
         max_age_s: float = DDS_RECORDING_MAX_AGE_S,
         motion_feedback_max_age_s: float = DDS_MOTION_FEEDBACK_MAX_AGE_S,
+        dds_domain_id: int = -1,
+        dds_namespace: str = "",
+        dds_interface: str = "",
     ) -> None:
         self.spec = spec.validate()
         self.recording_state = recording_state
         self.motion_feedback = motion_feedback
+        # The sender's own DDS settings, reported unchanged in every sample (LinkStatus.dds_*; -1 / "" = not reported).
+        self.dds_domain_id = int(dds_domain_id)
+        self.dds_namespace = str(dds_namespace)
+        self.dds_interface = str(dds_interface)
         self.max_age_s = float(max_age_s)
         self.motion_feedback_max_age_s = float(motion_feedback_max_age_s)
         if self.spec.recording == "dds" and recording_state is None:
@@ -259,6 +271,9 @@ class SignalsProvider:
             arm_hold_left=hold_left,
             arm_hold_right=hold_right,
             converged_resume_count=converged_resume_count,
+            dds_domain_id=self.dds_domain_id,
+            dds_namespace=self.dds_namespace,
+            dds_interface=self.dds_interface,
         )
 
 

@@ -1,6 +1,10 @@
 """DDS teleoperation signals carried in igris_c_sdk ``Joy_`` messages.
 
-Three bare topics (the SDK ``ChannelFactory`` prefixes the namespace):
+Four bare topics (the SDK ``ChannelFactory`` prefixes the namespace):
+
+* ``teleop/retarget_preview`` (producer -> stream, 2026-12-11): the robot pose the
+  retargeting gives for the headset's preview input, relayed to the headset as the
+  downlink ``RetargetPreview`` record. Published only while preview input arrives.
 
 * ``vr/controller`` (producer -> recorder): the uplink receiver (``igris_c_teleop``)
   relays the headset controller state and the headset-UI recording toggle
@@ -35,6 +39,7 @@ wraps it in SDK publishers and subscribers.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import List, Optional, Sequence, Tuple
 
@@ -278,6 +283,68 @@ def decode_motion_feedback(
     )
 
 
+# teleop/retarget_preview (producer -> stream): the robot pose the retargeting gives for the headset's preview
+# input (uplink OperatorState.preview). Display only: nothing on the robot side reads this topic.
+RETARGET_PREVIEW_TOPIC = "teleop/retarget_preview"
+RETARGET_PREVIEW_FRAME_ID = "igris_c.retarget_preview.v1"
+RETARGET_PREVIEW_JOINT_COUNT = 31  # radians, robot joint order (qpos[7:])
+RETARGET_PREVIEW_AXIS_BASE_OFFSET = RETARGET_PREVIEW_JOINT_COUNT  # then px py pz qw qx qy qz of the robot base
+RETARGET_PREVIEW_BASE_AXIS_COUNT = 7
+RETARGET_PREVIEW_AXIS_COUNT = RETARGET_PREVIEW_JOINT_COUNT + RETARGET_PREVIEW_BASE_AXIS_COUNT
+RETARGET_PREVIEW_BUTTON_SEQ = 0  # +1 per sample of a producer run, wraps at int32
+RETARGET_PREVIEW_BUTTON_COUNT = 1
+
+
+@dataclass(frozen=True)
+class RetargetPreviewSample:
+    """One ``teleop/retarget_preview`` message, also the content of the downlink ``RetargetPreview`` record."""
+
+    joints: Tuple[float, ...]  # RETARGET_PREVIEW_JOINT_COUNT radians
+    base_position_m: Tuple[float, float, float] = (0.0, 0.0, 0.0)
+    base_quat_wxyz: Tuple[float, float, float, float] = (1.0, 0.0, 0.0, 0.0)
+    seq: int = 0
+    stamp_ns: int = 0  # producer CLOCK_REALTIME of the retargeting
+
+
+def encode_retarget_preview(sample: RetargetPreviewSample) -> Tuple[str, List[float], List[int]]:
+    """``RetargetPreviewSample`` -> ``(frame_id, axes, buttons)``."""
+
+    joints = [float(v) for v in sample.joints]
+    if len(joints) != RETARGET_PREVIEW_JOINT_COUNT:
+        raise ValueError(f"retarget preview needs {RETARGET_PREVIEW_JOINT_COUNT} joints, got {len(joints)}")
+    base = [float(v) for v in sample.base_position_m] + [float(v) for v in sample.base_quat_wxyz]
+    if len(base) != RETARGET_PREVIEW_BASE_AXIS_COUNT:
+        raise ValueError("retarget preview base needs a position (3) and a wxyz quaternion (4)")
+    axes = joints + base
+    if any(math.isnan(v) for v in axes):
+        raise ValueError("retarget preview must not contain NaN")
+    return RETARGET_PREVIEW_FRAME_ID, axes, [int(sample.seq) & INT32_MAX]
+
+
+def decode_retarget_preview(
+    frame_id: str, axes: Sequence[float], buttons: Sequence[int], *, stamp_ns: int = 0
+) -> Optional[RetargetPreviewSample]:
+    """``(frame_id, axes, buttons)`` -> ``RetargetPreviewSample``; ``None`` when the tag is not ours."""
+
+    if str(frame_id) != RETARGET_PREVIEW_FRAME_ID:
+        return None
+    axes_list = [float(v) for v in axes]
+    buttons_list = [int(v) for v in buttons]
+    if len(axes_list) < RETARGET_PREVIEW_AXIS_COUNT or len(buttons_list) < RETARGET_PREVIEW_BUTTON_COUNT:
+        raise ValueError(
+            f"{RETARGET_PREVIEW_FRAME_ID} needs >= {RETARGET_PREVIEW_AXIS_COUNT} axes and >= "
+            f"{RETARGET_PREVIEW_BUTTON_COUNT} buttons, got {len(axes_list)} and {len(buttons_list)}"
+        )
+    base = axes_list[RETARGET_PREVIEW_AXIS_BASE_OFFSET:RETARGET_PREVIEW_AXIS_COUNT]
+    return RetargetPreviewSample(
+        joints=tuple(axes_list[:RETARGET_PREVIEW_JOINT_COUNT]),
+        base_position_m=(base[0], base[1], base[2]),
+        base_quat_wxyz=(base[3], base[4], base[5], base[6]),
+        seq=buttons_list[RETARGET_PREVIEW_BUTTON_SEQ],
+        stamp_ns=int(stamp_ns),
+    )
+
+
 class RecordToggleTracker:
     """Turn the relayed ``record_toggle_count`` into start/stop toggles.
 
@@ -347,6 +414,13 @@ __all__ = [
     "RECORDING_BUTTON_RECORDING",
     "RECORDING_STATE_FRAME_ID",
     "RECORDING_STATE_TOPIC",
+    "RETARGET_PREVIEW_AXIS_COUNT",
+    "RETARGET_PREVIEW_FRAME_ID",
+    "RETARGET_PREVIEW_JOINT_COUNT",
+    "RETARGET_PREVIEW_TOPIC",
+    "RetargetPreviewSample",
+    "decode_retarget_preview",
+    "encode_retarget_preview",
     "RecordToggleTracker",
     "RecordingStateSample",
     "controller_axes",

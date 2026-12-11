@@ -40,8 +40,14 @@ def test_packaged_targets_share_the_common_sections(target):
     assert cfg.robot_state.dds_fields() == {"actual", "reference", "hand_actual", "hand_command"}
     assert cfg.robot_state.dds_subscriptions() == {"actual", "reference_lowcmd", "hand_actual", "hand_command"}
     head = cfg.head_rgb
-    assert not head.enable and head.camera_topic == "sensor/d435_color/compressed"
+    # Subscribed and sent only while the headset asks for it (vr_link 3.1).
+    assert head.mode == "request" and head.enable and head.on_request
+    assert head.camera_topic == "sensor/d435_color/compressed"
     assert (head.width, head.height, head.fps) == (640, 480, 15.0)
+    assert cfg.signals.retarget_preview == "dds" and cfg.dds.topics.retarget_preview == "teleop/retarget_preview"
+    beacon = cfg.beacon
+    assert beacon.enable and (beacon.port, beacon.period_s, beacon.uplink_port) == (9103, 1.0, 9102)
+    assert beacon.name == "" and beacon.interfaces == ()
 
 
 def test_packaged_robot_target_serves_the_measured_calibration():

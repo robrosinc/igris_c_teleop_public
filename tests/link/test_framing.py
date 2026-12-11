@@ -59,7 +59,7 @@ def test_downlink_packet_round_trip_carries_timestamps_and_kind():
 
 
 def test_hello_carries_this_builds_protocol_version_in_both_directions():
-    assert (PROTOCOL_MAJOR, PROTOCOL_MINOR) == (3, 0)
+    assert (PROTOCOL_MAJOR, PROTOCOL_MINOR) == (3, 1)
     down = parse_downlink(build_hello_payload(seq=0, wall_ns=5, sender="pc"))
     assert down.kind is DownlinkKind.HELLO and (down.seq, down.wall_ns) == (0, 5)
     assert decode_hello(down) == HelloInfo(PROTOCOL_MAJOR, PROTOCOL_MINOR, "pc")

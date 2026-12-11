@@ -26,15 +26,20 @@ from ...messages.teleop_dds import (
     MOTION_FEEDBACK_TOPIC,
     RECORDING_STATE_FRAME_ID,
     RECORDING_STATE_TOPIC,
+    RETARGET_PREVIEW_FRAME_ID,
+    RETARGET_PREVIEW_TOPIC,
     ControllerSample,
     MotionFeedbackSample,
     RecordingStateSample,
+    RetargetPreviewSample,
     decode_controller,
     decode_motion_feedback,
     decode_recording_state,
+    decode_retarget_preview,
     encode_controller,
     encode_motion_feedback,
     encode_recording_state,
+    encode_retarget_preview,
 )
 from ...utils.clocks import split_ns, wall_ns
 from . import sdk_type
@@ -139,13 +144,38 @@ class MotionFeedbackPublisher(_JoyPublisher):
         return self._write(axes, buttons, sample.stamp_ns)
 
 
-class _LatestJoySubscriber:
-    """One ``JoySubscriber`` keeping only the newest decoded sample."""
+class RetargetPreviewPublisher(_JoyPublisher):
+    """``teleop/retarget_preview``: hosted by the teleop producer, read by the stream. Display only."""
 
-    def __init__(self, sdk, topic: str, decoder: Decoder, *, factory=None, qos=None) -> None:
+    def __init__(self, sdk, topic: str = RETARGET_PREVIEW_TOPIC, *, factory=None, qos=None) -> None:
+        super().__init__(sdk, topic, RETARGET_PREVIEW_FRAME_ID, factory=factory, qos=qos)
+
+    def publish(self, sample: RetargetPreviewSample) -> bool:
+        _, axes, buttons = encode_retarget_preview(sample)
+        return self._write(axes, buttons, sample.stamp_ns)
+
+
+class _LatestJoySubscriber:
+    """One ``JoySubscriber`` keeping only the newest decoded sample.
+
+    ``on_sample`` (optional) is called with every accepted sample on the SDK
+    thread; it must not block and its exceptions are counted, not raised.
+    """
+
+    def __init__(
+        self,
+        sdk,
+        topic: str,
+        decoder: Decoder,
+        *,
+        factory=None,
+        qos=None,
+        on_sample: Callable[[Any], None] | None = None,
+    ) -> None:
         self.sdk = sdk
         self.topic = str(topic)
         self._decoder = decoder
+        self._on_sample = on_sample
         self._factory = factory
         self._qos = qos
         self._subscriber = None
@@ -197,6 +227,13 @@ class _LatestJoySubscriber:
             self._latest = sample
             self._received_monotonic = time.monotonic()
             self.count += 1
+        if self._on_sample is not None:
+            try:
+                self._on_sample(sample)
+            except Exception as error:  # noqa: BLE001
+                self.errors += 1
+                if self.errors in (1, 10, 100) or self.errors % 1000 == 0:
+                    logger.warning("Joy on %s: sample handler failed (%d so far): %s", self.topic, self.errors, error)
 
     def latest(self) -> Optional[Tuple[Any, float]]:
         """``(sample, receive time.monotonic())`` of the newest accepted message, or ``None``."""
@@ -272,6 +309,24 @@ class MotionFeedbackSubscriber(_LatestJoySubscriber):
         return sample
 
 
+class RetargetPreviewSubscriber(_LatestJoySubscriber):
+    """``teleop/retarget_preview`` consumer side (the stream): ``on_sample`` relays each sample to the headset."""
+
+    def __init__(
+        self,
+        sdk,
+        topic: str = RETARGET_PREVIEW_TOPIC,
+        *,
+        factory=None,
+        qos=None,
+        on_sample: Callable[[RetargetPreviewSample], None] | None = None,
+    ) -> None:
+        super().__init__(sdk, topic, decode_retarget_preview, factory=factory, qos=qos, on_sample=on_sample)
+
+    def latest(self) -> Optional[Tuple[RetargetPreviewSample, float]]:
+        return super().latest()
+
+
 __all__: List[str] = [
     "ControllerStatePublisher",
     "ControllerStateSubscriber",
@@ -279,4 +334,6 @@ __all__: List[str] = [
     "MotionFeedbackSubscriber",
     "RecordingStatePublisher",
     "RecordingStateSubscriber",
+    "RetargetPreviewPublisher",
+    "RetargetPreviewSubscriber",
 ]

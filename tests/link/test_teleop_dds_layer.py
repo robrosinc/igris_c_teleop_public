@@ -283,3 +283,42 @@ def test_motion_feedback_subscriber_reports_stale_as_idle_and_feeds_signals(fake
     assert provider.sample().converged_resume_count == 0
     with pytest.raises(ValueError):
         SignalsSpec(motion_feedback="pipe").validate()
+
+
+def test_retarget_preview_round_trip_and_callback(fake_sdk):
+    from igris_c_teleop.link.messages.teleop_dds import RETARGET_PREVIEW_TOPIC, RetargetPreviewSample
+    from igris_c_teleop.link.network.dds.teleop import RetargetPreviewPublisher, RetargetPreviewSubscriber
+
+    assert DdsStateTopics().retarget_preview == RETARGET_PREVIEW_TOPIC == "teleop/retarget_preview"
+    received = []
+
+    def relay(sample):
+        received.append(sample)
+        if len(received) == 2:
+            raise RuntimeError("relay failed")  # counted, never raised into the SDK thread
+
+    subscriber = RetargetPreviewSubscriber(fake_sdk, on_sample=relay)
+    subscriber.start()
+    publisher = RetargetPreviewPublisher(fake_sdk)
+    sample = RetargetPreviewSample(
+        joints=tuple(0.5 * i for i in range(31)), base_position_m=(1.0, 2.0, 0.5), seq=3, stamp_ns=5_000_000_250
+    )
+    assert publisher.publish(sample) is True
+    assert received == [sample] and subscriber.latest()[0] == sample
+    assert publisher.publish(sample) is True
+    assert len(received) == 2 and subscriber.errors == 1 and subscriber.count == 2
+    assert all(len(args) == 2 and args[1] == "sensor-data" for _, args in fake_sdk.bus.constructions)
+    with pytest.raises(ValueError):
+        publisher.publish(RetargetPreviewSample(joints=(0.0,) * 3))
+
+
+def test_signals_provider_reports_the_dds_settings():
+    provider = SignalsProvider(
+        SignalsSpec(source=SourceKind.ROBOT), dds_domain_id=3, dds_namespace="igris_c_x", dds_interface="enp1s0"
+    )
+    sample = provider.sample()
+    assert (sample.dds_domain_id, sample.dds_namespace, sample.dds_interface) == (3, "igris_c_x", "enp1s0")
+    plain = SignalsProvider(SignalsSpec()).sample()
+    assert (plain.dds_domain_id, plain.dds_namespace, plain.dds_interface) == (-1, "", "")
+    with pytest.raises(ValueError):
+        SignalsSpec(retarget_preview="pipe").validate()

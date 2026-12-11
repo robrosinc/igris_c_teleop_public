@@ -6,17 +6,19 @@ over the common ones)::
 
     eyes_stereo: {resolution: [w, h], fps, enable_stereo}
     tcp:         {host, port, bitrate, gop, encoder}
-    head_rgb:    {enable, camera_topic, frame_id, resolution: [w, h], fps, bitrate, gop}
+    head_rgb:    {enable: request|on|off, camera_topic, frame_id, resolution: [w, h], fps, bitrate, gop}
+    beacon:      {enable, port, period_s, name, interfaces: [names], uplink_port}
     calibration: {enable, host, port, provider, yaml, json, image_width, image_height,
                   request_timeout,
                   ideal: {model: pinhole|fisheye_equidistant, fovy_deg, focal_px, cx, cy,
                           toe_out_deg, baseline_mm}}
     dds:         {domain_id, namespace, topic_naming, config_uri, camera_topic, frame_id,
-                  topics: {lowstate, handstate, handcmd, refstate, lowcmd, recording_state, motion_feedback},
+                  topics: {lowstate, handstate, handcmd, refstate, lowcmd, recording_state, motion_feedback,
+                           retarget_preview},
                   buffer_capacity}
     robot_state: {actual, reference, reference_topic: refstate|lowcmd, hand_actual, hand_command,
                   tolerances_ms: {actual, reference, hand_actual, hand_command}}
-    signals:     {source, recording: dds|none, motion_feedback: dds|none}
+    signals:     {source, recording: dds|none, motion_feedback: dds|none, retarget_preview: dds|none}
     targets:     {robot: {...}, mujoco: {...}, isaac: {...}}
 
 A file without ``targets`` is used as it is for any target.
@@ -190,11 +192,14 @@ class DdsConfig:
 class HeadRgbConfig:
     """Second video stream (``VideoStream.HEAD_RGB``) from the head colour camera's DDS topic.
 
-    Off by default: a headset build without stream demultiplexing would feed
-    these frames to its stereo decoder. The encoder codec is ``tcp.encoder``.
+    ``mode`` (YAML ``head_rgb.enable``): ``request`` (default) subscribes the
+    camera topic and sends the stream only while the connected headset asks
+    for it with ``StreamControl.head_rgb`` (vr_link 3.1; a 3.0 headset never
+    asks); ``on`` (YAML true) always sends it; ``off`` (YAML false) never does.
+    The encoder codec is ``tcp.encoder``.
     """
 
-    enable: bool = False
+    mode: str = "request"
     camera_topic: str = "sensor/d435_color/compressed"
     frame_id: Optional[str] = None
     width: int = 640
@@ -202,6 +207,47 @@ class HeadRgbConfig:
     fps: float = 15.0
     bitrate: int = 2_000_000
     gop: int = 15
+
+    @property
+    def enable(self) -> bool:
+        """A head pump exists (it may still wait for the headset's request)."""
+
+        return self.mode != "off"
+
+    @property
+    def on_request(self) -> bool:
+        return self.mode == "request"
+
+
+HEAD_RGB_MODES = ("request", "on", "off")
+
+
+def parse_head_rgb_mode(value: Any) -> str:
+    """``head_rgb.enable`` / ``--head-rgb``: true/false (also YAML's bare on/off) or one of HEAD_RGB_MODES."""
+
+    if isinstance(value, bool):
+        return "on" if value else "off"
+    mode = str(value).strip().lower()
+    if mode not in HEAD_RGB_MODES:
+        raise ConfigError(f"head_rgb.enable must be one of {HEAD_RGB_MODES} (or true / false), got {value!r}")
+    return mode
+
+
+@dataclass
+class BeaconConfig:
+    """Discovery beacon (vr_link 3.1): UDP broadcast of this PC's name, source kind and TCP ports.
+
+    ``interfaces`` empty = every IPv4 interface that is up, broadcast capable
+    and not the loopback. ``name`` empty = the host name. ``uplink_port`` is
+    only announced: the uplink listener is the producer's (``--pose_port``).
+    """
+
+    enable: bool = True
+    port: int = 9103
+    period_s: float = 1.0
+    name: str = ""
+    interfaces: tuple = ()
+    uplink_port: int = 9102
 
 
 @dataclass
@@ -218,6 +264,7 @@ class PumpConfig:
     signals: SignalsSpec
     enable_stereo: bool = True
     head_rgb: HeadRgbConfig = field(default_factory=HeadRgbConfig)
+    beacon: BeaconConfig = field(default_factory=BeaconConfig)
 
 
 # --- loading -----------------------------------------------------------------------
@@ -379,6 +426,7 @@ def build_pump_config(data: Mapping[str, Any], target: str = "", *, config_path:
             lowcmd=str(topics_raw.get("lowcmd", DdsStateTopics.lowcmd)),
             recording_state=str(topics_raw.get("recording_state", DdsStateTopics.recording_state)),
             motion_feedback=str(topics_raw.get("motion_feedback", DdsStateTopics.motion_feedback)),
+            retarget_preview=str(topics_raw.get("retarget_preview", DdsStateTopics.retarget_preview)),
         ),
         buffer_capacity=int(dds.get("buffer_capacity", 512)),
     )
@@ -386,8 +434,23 @@ def build_pump_config(data: Mapping[str, Any], target: str = "", *, config_path:
     head_resolution = head.get("resolution", [HeadRgbConfig.width, HeadRgbConfig.height])
     if not isinstance(head_resolution, (list, tuple)) or len(head_resolution) != 2:
         raise ConfigError("head_rgb.resolution must be [width, height]")
+    beacon_raw = _section(data, "beacon")
+    beacon_interfaces = beacon_raw.get("interfaces") or ()
+    if isinstance(beacon_interfaces, str) or not isinstance(beacon_interfaces, (list, tuple)):
+        raise ConfigError("beacon.interfaces must be a list of interface names")
+    beacon_cfg = BeaconConfig(
+        enable=bool(beacon_raw.get("enable", BeaconConfig.enable)),
+        port=int(beacon_raw.get("port", BeaconConfig.port)),
+        period_s=float(beacon_raw.get("period_s", BeaconConfig.period_s)),
+        name=str(beacon_raw.get("name") or ""),
+        interfaces=tuple(str(name) for name in beacon_interfaces),
+        uplink_port=int(beacon_raw.get("uplink_port", BeaconConfig.uplink_port)),
+    )
+    if beacon_cfg.period_s <= 0.0:
+        raise ConfigError(f"beacon.period_s must be positive, got {beacon_cfg.period_s}")
+
     head_cfg = HeadRgbConfig(
-        enable=bool(head.get("enable", False)),
+        mode=parse_head_rgb_mode(head.get("enable", HeadRgbConfig.mode)),
         camera_topic=str(head.get("camera_topic") or HeadRgbConfig.camera_topic),
         frame_id=(head.get("frame_id") or None),
         width=int(head_resolution[0]),
@@ -410,6 +473,7 @@ def build_pump_config(data: Mapping[str, Any], target: str = "", *, config_path:
             source=SourceKind.parse(str(signals_raw.get("source", "unknown"))),
             recording=str(signals_raw.get("recording", "none")),
             motion_feedback=str(signals_raw.get("motion_feedback", "none")),
+            retarget_preview=str(signals_raw.get("retarget_preview", "none")),
         ).validate()
     except ValueError as error:
         raise ConfigError(str(error)) from error
@@ -434,6 +498,7 @@ def build_pump_config(data: Mapping[str, Any], target: str = "", *, config_path:
         signals=signals_spec,
         enable_stereo=bool(eyes.get("enable_stereo", True)),
         head_rgb=head_cfg,
+        beacon=beacon_cfg,
     )
 
 
@@ -445,7 +510,9 @@ __all__ = [
     "CALIBRATION_PROVIDERS",
     "CONFIG_PATH_ENV",
     "DATA_DIR_ENV",
+    "HEAD_RGB_MODES",
     "PKG_PREFIX",
+    "BeaconConfig",
     "CalibrationServerConfig",
     "ConfigError",
     "DdsConfig",
@@ -462,6 +529,7 @@ __all__ = [
     "load_config_file",
     "load_pump_config",
     "packaged_path",
+    "parse_head_rgb_mode",
     "target_names",
     "resolve_config_path",
     "resolve_data_path",

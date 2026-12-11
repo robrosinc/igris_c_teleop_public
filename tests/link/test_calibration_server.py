@@ -37,7 +37,7 @@ def test_request_returns_a_decoded_calibration():
     assert server.served_count == 1
 
 
-def test_not_ready_provider_closes_without_payload():
+def test_not_ready_provider_is_answered_as_an_error():
     provider = LatestValueProvider()
     with CalibrationServer(provider, host="127.0.0.1", port=0, request_timeout=1.0) as server:
         with pytest.raises(schema.CalibrationError):

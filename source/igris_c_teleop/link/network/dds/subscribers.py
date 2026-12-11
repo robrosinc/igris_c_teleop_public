@@ -179,6 +179,7 @@ class DdsStateTopics:
     )
     recording_state: str = "recording/state"  # teleop signal (messages.teleop_dds), read for Signals.recording
     motion_feedback: str = "teleop/motion_feedback"  # teleop producer feedback (messages.teleop_dds), read for Signals.converging / arm_hold_*
+    retarget_preview: str = "teleop/retarget_preview"  # the producer's preview result, relayed as RetargetPreview
 
 
 # subscription key -> (message type, topic attribute, extractor factory, DdsStateBuffers field).

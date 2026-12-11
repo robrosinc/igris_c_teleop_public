@@ -24,6 +24,15 @@ class UplinkKind(enum.IntEnum):
     HELLO = _fb.Message.Hello
     OPERATOR_STATE = _fb.Message.OperatorState
     CALIBRATION_REQUEST = _fb.Message.CalibrationRequest
+    STREAM_CONTROL = _fb.Message.StreamControl  # 3.1, sent on the downlink connection (9100)
+
+
+@dataclass(frozen=True)
+class StreamRequest:
+    """Which video streams the headset wants (wire ``StreamControl``); the defaults are those of a new connection."""
+
+    eyes: bool = True
+    head_rgb: bool = False
 
 
 @dataclass(frozen=True)
@@ -89,3 +98,19 @@ def build_calibration_request_payload(*, seq: int = 0) -> bytes:
     _fb.CalibrationRequestStart(builder)
     body = _fb.CalibrationRequestEnd(builder)
     return finish_uplink(builder, body, _fb.Message.CalibrationRequest, seq=seq)
+
+
+def build_stream_control_payload(request: StreamRequest, *, seq: int = 0) -> bytes:
+    """The headset's side of ``StreamControl`` (tests, diagnostics)."""
+
+    builder = flatbuffers.Builder(32)
+    _fb.StreamControlStart(builder)
+    _fb.StreamControlAddEyes(builder, bool(request.eyes))
+    _fb.StreamControlAddHeadRgb(builder, bool(request.head_rgb))
+    body = _fb.StreamControlEnd(builder)
+    return finish_uplink(builder, body, _fb.Message.StreamControl, seq=seq)
+
+
+def decode_stream_control(packet: UplinkPacket) -> StreamRequest:
+    control = packet.body(UplinkKind.STREAM_CONTROL, _fb.StreamControl)
+    return StreamRequest(eyes=bool(control.Eyes()), head_rgb=bool(control.HeadRgb()))

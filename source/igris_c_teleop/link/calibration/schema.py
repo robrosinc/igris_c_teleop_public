@@ -42,6 +42,14 @@ class CalibrationError(ValueError):
     """The calibration mapping does not satisfy the receiver contract."""
 
 
+class CalibrationNotReady(CalibrationError):
+    """No calibration yet, but one will come (for example the model needs the first camera frame)."""
+
+
+class CalibrationNotConfigured(CalibrationError):
+    """Calibration is disabled or no source is configured on this PC."""
+
+
 def _finite(value: Any, name: str) -> float:
     try:
         number = float(value)
@@ -124,6 +132,8 @@ __all__ = [
     "SIDES",
     "TAN_SERIES_K",
     "CalibrationError",
+    "CalibrationNotConfigured",
+    "CalibrationNotReady",
     "decode_payload",
     "encode_payload",
     "strip_meta",

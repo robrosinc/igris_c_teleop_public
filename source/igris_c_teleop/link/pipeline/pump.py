@@ -21,6 +21,14 @@ MuJoCo segment fix the size at runtime) and recreated if the size changes.
 ``stream_id`` tags every ``VideoFrame`` (``VideoStream``); a secondary stream
 (head RGB) runs its own pump on its own thread against the same server with
 no calibration or state providers, so only its video records go out.
+
+``request_mode`` says how the pump follows the headset's ``StreamControl``
+request for its stream (vr_link 3.1, ``DownlinkTcpServer.stream_requested``):
+``ignore`` always sends; ``gate`` (the stereo pump) keeps the source open and,
+while the headset does not want the video, sends each frame's ``State`` without
+encoding anything; ``subscribe`` (the head pump with ``head_rgb.enable:
+request``) opens the camera topic only while a connected headset asks for the
+stream, so an unused head camera puts no traffic on the DDS network.
 When a calibration provider is given, its value is handed to the server as
 the once-per-connection in-band ``Calibration`` record. ``robot_state`` and
 ``signals`` are per-frame providers (see :mod:`.robot_state`)
@@ -58,6 +66,13 @@ RobotStateNowProvider = Callable[[int], Optional[RobotStateSample]]
 SignalsNowProvider = Callable[[], Optional[SignalsSample]]
 DEFAULT_STATE_HEARTBEAT_HZ = 10.0
 
+# What the pump does with the headset's StreamControl request for its stream (vr_link 3.1):
+REQUEST_IGNORE = "ignore"  # always send
+REQUEST_GATE = "gate"  # keep the source open; while not requested send the State of each frame without the video
+REQUEST_SUBSCRIBE = "subscribe"  # open the source and send only while a connected headset requests the stream
+REQUEST_MODES = (REQUEST_IGNORE, REQUEST_GATE, REQUEST_SUBSCRIBE)
+REQUEST_POLL_SEC = 0.2
+
 
 class StreamPump:
     """Drives one camera source into one :class:`DownlinkTcpServer`.
@@ -83,11 +98,16 @@ class StreamPump:
         signals_now: Optional[SignalsNowProvider] = None,
         state_heartbeat_hz: float = DEFAULT_STATE_HEARTBEAT_HZ,
         stream_id: int = VideoStream.EYES_STEREO,
+        request_mode: str = REQUEST_IGNORE,
     ) -> None:
+        if request_mode not in REQUEST_MODES:
+            raise ValueError(f"request_mode must be one of {REQUEST_MODES}, got {request_mode!r}")
         self.source = source
         self.server = server
         self.stream_id = VideoStream(int(stream_id))
         self.label = self.stream_id.name.lower()
+        self.request_mode = request_mode
+        self.states_sent_without_video = 0
         self.robot_state = robot_state
         self.signals = signals
         self.stats_text = stats_text  # e.g. RobotStateAssembler.format_stats, appended to the rate log
@@ -136,6 +156,21 @@ class StreamPump:
         self.server.send_state(wall_ns=wall_ns, sim_ns=0, robot_state=state, signals=sig)
         self.heartbeats_sent += 1
 
+    def _send_state_without_video(self, frame: Frame) -> None:
+        """The frame's State record alone (same stamps and pacing as with the video)."""
+
+        if self.max_fps and self._last_sent_ns is not None:
+            if frame.capture_ns - self._last_sent_ns < int(1e9 / self.max_fps):
+                return
+        self._publish_params(frame)
+        state = self.robot_state(frame) if self.robot_state is not None else None
+        sig = self.signals(frame) if self.signals is not None else None
+        self._last_sent_ns = frame.capture_ns
+        if state is None and sig is None:
+            return
+        self.server.send_state(wall_ns=frame.capture_ns, sim_ns=frame.sim_ns or 0, robot_state=state, signals=sig)
+        self.states_sent_without_video += 1
+
     def _default_encoder(self, width: int, height: int) -> H264Encoder:
         cfg = self.encoder_cfg
         return H264Encoder(width, height, cfg.fps, codec=cfg.codec, bitrate=cfg.bitrate, gop=cfg.gop)
@@ -171,12 +206,25 @@ class StreamPump:
     def run(self, stop: threading.Event) -> None:
         """Block until ``stop`` is set; the source is opened here and closed on exit."""
 
-        self.source.open()
+        opened = False
         last_idle_warn = time.monotonic()
         fps_count = 0
         fps_t0 = time.monotonic()
         try:
             while not stop.is_set():
+                if self.request_mode == REQUEST_SUBSCRIBE and not (
+                    self.server.client_connected and self.server.stream_requested(self.stream_id)
+                ):
+                    if opened:
+                        self.source.close()
+                        opened = False
+                        logger.info("%s: no headset asks for the stream; camera topic released", self.label)
+                    stop.wait(REQUEST_POLL_SEC)
+                    last_idle_warn = time.monotonic()
+                    continue
+                if not opened:
+                    self.source.open()
+                    opened = True
                 frame = self.source.read(self.read_timeout)
                 if frame is None:
                     now = time.monotonic()
@@ -189,6 +237,10 @@ class StreamPump:
 
                 if not self.server.client_connected:
                     self.frames_dropped_no_client += 1
+                    continue
+                if self.request_mode == REQUEST_GATE and not self.server.stream_requested(self.stream_id):
+                    # The headset does not want this video: nothing is encoded, the State keeps its per-frame rate.
+                    self._send_state_without_video(frame)
                     continue
 
                 encoder = self._ensure_encoder(frame)
@@ -239,7 +291,8 @@ class StreamPump:
             if self.encoder is not None:
                 self.encoder.close()
                 self.encoder = None
-            self.source.close()
+            if opened:
+                self.source.close()
 
 
 __all__ = ["StreamPump"]

@@ -9,10 +9,15 @@ records:
 * per stereo video frame ``State`` -> ``VideoFrame`` with the same
   ``wall_ns``/``sim_ns`` and consecutive ``seq``;
 * optionally a second video stream (``VideoFrame.stream = HeadRgb``) whose
-  records interleave with the above and carry no State record.
+  records interleave with the above and carry no State record;
+* ``RetargetPreview`` records (3.1) whenever the producer has a preview result.
 
-The headset sends nothing on this connection, so a headset of another protocol
-version is not detected here: it sees the mismatch in the ``Hello``.
+A 3.0 headset sends nothing on this connection, so its protocol version is not
+checked here: it sees a mismatch in the ``Hello``. A 3.1 headset sends its own
+``Hello`` and then ``StreamControl`` records (uplink packets) saying which video
+streams it wants; the newest one applies until the connection ends
+(:meth:`DownlinkTcpServer.stream_requested`). A first inbound record that is not
+a ``Hello`` of this protocol major closes the connection with an error log.
 
 Delivery rules: records queued while no client is attached are dropped; video
 records of a stream are dropped until that stream's first key frame of a
@@ -33,10 +38,21 @@ from typing import Any, Dict, Mapping, Optional, Set
 
 from ..messages.calibration import build_calibration_payload
 from ..messages.downlink import build_hello_payload
-from ..messages.framing import DOWNLINK_MAX_PAYLOAD_BYTES, frame_payload
+from ..messages.framing import (
+    DOWNLINK_MAX_PAYLOAD_BYTES,
+    PROTOCOL_MAJOR,
+    UPLINK_MAX_PAYLOAD_BYTES,
+    FramingError,
+    HelloInfo,
+    RecordReader,
+    frame_payload,
+)
+from ..messages.preview import build_retarget_preview_payload
 from ..messages.robot_state import RobotStateSample
 from ..messages.signals import SignalsSample
 from ..messages.state import build_state_payload
+from ..messages.teleop_dds import RetargetPreviewSample
+from ..messages.uplink import StreamRequest, UplinkKind, decode_stream_control, decode_uplink_hello, parse_uplink
 from ..messages.video import VideoStream, build_video_frame_payload
 from ..utils.clocks import wall_ns as now_wall_ns
 
@@ -72,6 +88,11 @@ class DownlinkTcpServer:
         self._connected = False
         self._calibration_sent = False
         self.connections = 0
+        # What the connected headset asked for (StreamControl); the defaults for a headset that sends nothing.
+        self._request = StreamRequest()
+        self._peer: Optional[HelloInfo] = None
+        self.protocol_errors = 0
+        self.previews_sent = 0
 
         # Streams that have ever asked (consume_keyframe_request) or sent, and the
         # ones still owed an IDR for the current connection.
@@ -119,6 +140,24 @@ class DownlinkTcpServer:
     def client_connected(self) -> bool:
         with self._lock:
             return self._connected
+
+    @property
+    def peer(self) -> Optional[HelloInfo]:
+        """The connected headset's ``Hello``; None for a 3.0 headset (it sends none here) and while disconnected."""
+
+        with self._lock:
+            return self._peer
+
+    @property
+    def stream_request(self) -> StreamRequest:
+        with self._lock:
+            return self._request
+
+    def stream_requested(self, stream_id: int = VideoStream.EYES_STEREO) -> bool:
+        """Whether the connected headset wants ``stream_id`` (the ``StreamControl`` defaults until it says so)."""
+
+        with self._lock:
+            return self._request.head_rgb if int(stream_id) == VideoStream.HEAD_RGB else self._request.eyes
 
     def consume_keyframe_request(self, stream_id: int = VideoStream.EYES_STEREO) -> bool:
         """True once per stream per new connection: that stream's encoder should emit an IDR next.
@@ -225,6 +264,20 @@ class DownlinkTcpServer:
             logger.warning("Client fell behind (>%d queued bytes); disconnecting it.", self._max_queue_bytes)
             self._detach_client()
 
+    def send_preview(self, sample: RetargetPreviewSample) -> None:
+        """Queue [Calibration once] -> RetargetPreview (the producer's preview result, display only)."""
+
+        with self._lock:
+            if self._queue is None:
+                return
+            self._enqueue_calibration_locked()
+            self._enqueue_locked(
+                build_retarget_preview_payload(
+                    sample, seq=self._next_sequence_locked(), wall_ns=int(sample.stamp_ns) or now_wall_ns()
+                )
+            )
+            self.previews_sent += 1
+
     # -- internals -----------------------------------------------------------
 
     def _enqueue_calibration_locked(self) -> None:
@@ -267,6 +320,8 @@ class DownlinkTcpServer:
             self._calibration_sent = False
             self._connected = True
             self.connections += 1
+            self._request = StreamRequest()
+            self._peer = None
             self._keyframe_pending = set(self._known_streams)
             self._enqueue_locked(build_hello_payload(seq=self._next_sequence_locked(), wall_ns=now_wall_ns()))
 
@@ -295,12 +350,91 @@ class DownlinkTcpServer:
                     self._queue = None
                     self._queued_bytes = 0
                     self._connected = False
+                    self._request = StreamRequest()
+                    self._peer = None
                 conn.close()
                 logger.info("Connection closed. Waiting for next headset...")
 
+    def _apply_request(self, request: StreamRequest) -> None:
+        with self._lock:
+            previous, self._request = self._request, request
+            for stream_id, was, now in (
+                (int(VideoStream.EYES_STEREO), previous.eyes, request.eyes),
+                (int(VideoStream.HEAD_RGB), previous.head_rgb, request.head_rgb),
+            ):
+                if now and not was:
+                    # A stream that comes (back) on starts with a key frame.
+                    self._awaiting_keyframe.pop(stream_id, None)
+                    self._keyframe_pending.add(stream_id)
+        if request != previous:
+            logger.info(
+                "Headset stream request: eyes %s, head_rgb %s",
+                "on" if request.eyes else "off",
+                "on" if request.head_rgb else "off",
+            )
+
+    def _read_inbound(self, reader: RecordReader, chunk: bytes, greeted: bool) -> tuple[bool, Optional[str]]:
+        """Handle bytes the headset sent; returns ``(greeted, reason to close the connection or None)``."""
+
+        payloads = reader.feed(chunk)
+        if not greeted and reader.legacy_magic is not None:
+            return greeted, (
+                f"the headset sends protocol 2 records ({reader.legacy_magic}); this side needs protocol "
+                f"{PROTOCOL_MAJOR} (update the headset app)"
+            )
+        for payload in payloads:
+            try:
+                packet = parse_uplink(payload)
+            except FramingError as error:
+                if not greeted:
+                    return greeted, f"the first record is unparsable, not a Hello ({error})"
+                continue
+            if not greeted:
+                if packet.kind is not UplinkKind.HELLO:
+                    return greeted, f"the first record is {packet.kind.name}, not a Hello"
+                try:
+                    hello = decode_uplink_hello(packet).check()
+                except FramingError as error:
+                    return greeted, str(error)
+                greeted = True
+                with self._lock:
+                    self._peer = hello
+                logger.info(
+                    "Headset protocol %d.%d (%s)",
+                    hello.protocol_major,
+                    hello.protocol_minor,
+                    hello.sender or "no sender",
+                )
+            elif packet.kind is UplinkKind.STREAM_CONTROL:
+                try:
+                    self._apply_request(decode_stream_control(packet))
+                except Exception:  # unverifiable buffer: keep the current request
+                    logger.warning("Dropping an undecodable StreamControl record.", exc_info=True)
+        return greeted, None
+
     def _writer_loop(self, conn: socket.socket) -> None:
+        reader = RecordReader(max_payload_bytes=UPLINK_MAX_PAYLOAD_BYTES)
+        greeted = False
+        # This side's Hello (queued on attach) goes out before anything the headset sent is judged, so a headset
+        # that is turned away below still learns the PC's version.
+        with self._lock:
+            record_queue = self._queue
+        try:
+            hello = record_queue.get_nowait() if record_queue is not None else b""
+        except queue.Empty:
+            hello = None
+        if hello is not None:
+            if hello == b"":
+                return
+            try:
+                conn.sendall(hello)
+            except OSError as exc:
+                logger.info("Client disconnected: %s", exc)
+                return
+            with self._lock:
+                self._queued_bytes -= len(hello)
         while not self._stop_requested.is_set():
-            # One-way protocol: inbound readability means EOF (or stray bytes to discard).
+            # Inbound: EOF, or the headset's Hello and StreamControl records (3.1; a 3.0 headset sends nothing).
             readable, _, _ = select.select([conn], [], [], 0)
             if readable:
                 try:
@@ -310,6 +444,11 @@ class DownlinkTcpServer:
                     return
                 if not inbound:
                     logger.info("Client closed the connection.")
+                    return
+                greeted, reason = self._read_inbound(reader, inbound, greeted)
+                if reason is not None:
+                    self.protocol_errors += 1
+                    logger.error("Closing the downlink connection: %s", reason)
                     return
             with self._lock:
                 record_queue = self._queue

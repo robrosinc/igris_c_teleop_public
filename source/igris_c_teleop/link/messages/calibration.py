@@ -7,11 +7,15 @@ The mapping shape is the one :mod:`..calibration.schema` validates::
      "right": {...}}
 
 so file loaders, ideal-model generators and this wire form share one type.
+
+``CalibrationUnavailable`` (3.1) is what port 9101 answers instead when the PC
+has no calibration: a reason and a free text for the headset's message.
 """
 
 from __future__ import annotations
 
-from typing import Any, Dict, Mapping
+import enum
+from typing import Any, Dict, Mapping, Tuple
 
 import flatbuffers
 import numpy as np
@@ -80,3 +84,40 @@ def decode_calibration(packet: DownlinkPacket) -> Dict[str, Any]:
     for side, getter in zip(SIDES, (cal.Left, cal.Right)):
         raw[side] = _camera_to_dict(getter())
     return validate_calibration(raw)
+
+
+class CalibrationUnavailableReason(enum.IntEnum):
+    """Why the PC has no calibration to send (wire ``CalibrationUnavailable.reason``, 3.1)."""
+
+    UNKNOWN = _fb.CalibrationUnavailableReason.Unknown
+    NOT_CONFIGURED = _fb.CalibrationUnavailableReason.NotConfigured
+    FILE_MISSING = _fb.CalibrationUnavailableReason.FileMissing
+    FILE_INVALID = _fb.CalibrationUnavailableReason.FileInvalid
+    NOT_READY = _fb.CalibrationUnavailableReason.NotReady
+
+
+def build_calibration_unavailable_payload(
+    reason: CalibrationUnavailableReason, detail: str = "", *, seq: int = 0, wall_ns: int = 0
+) -> bytes:
+    """The reply to a ``CalibrationRequest`` when there is no ``Calibration``."""
+
+    builder = flatbuffers.Builder(128)
+    detail_offset = builder.CreateString(detail) if detail else None
+    _fb.CalibrationUnavailableStart(builder)
+    _fb.CalibrationUnavailableAddReason(builder, int(CalibrationUnavailableReason(reason)))
+    if detail_offset is not None:
+        _fb.CalibrationUnavailableAddDetail(builder, detail_offset)
+    body = _fb.CalibrationUnavailableEnd(builder)
+    return finish_downlink(builder, body, _fb.Message.CalibrationUnavailable, seq=seq, wall_ns=wall_ns)
+
+
+def decode_calibration_unavailable(packet: DownlinkPacket) -> Tuple[CalibrationUnavailableReason, str]:
+    """``(reason, detail)``; a reason value of a newer minor version reads as UNKNOWN."""
+
+    body = packet.body(DownlinkKind.CALIBRATION_UNAVAILABLE, _fb.CalibrationUnavailable)
+    try:
+        reason = CalibrationUnavailableReason(body.Reason())
+    except ValueError:
+        reason = CalibrationUnavailableReason.UNKNOWN
+    detail = body.Detail()
+    return reason, detail.decode("utf-8", "replace") if detail else ""

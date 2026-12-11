@@ -66,7 +66,7 @@ def sdk_type(sdk, name: str):
     raise ImportError(f"igris_c_sdk exposes neither {name!r} nor {name + '_'!r}; binding version mismatch.")
 
 
-from .channel import TOPIC_NAMINGS, DdsChannel, resolve_config_uri  # noqa: E402,F401
+from .channel import TOPIC_NAMINGS, DdsChannel, pinned_interfaces, resolve_config_uri  # noqa: E402,F401
 from .subscribers import (  # noqa: E402,F401
     REFERENCE_LOWCMD_KEY,
     DdsStateTopics,
@@ -85,4 +85,6 @@ from .teleop import (  # noqa: E402,F401
     MotionFeedbackSubscriber,
     RecordingStatePublisher,
     RecordingStateSubscriber,
+    RetargetPreviewPublisher,
+    RetargetPreviewSubscriber,
 )

@@ -119,8 +119,8 @@ Variants:
   `<ns>/teleop/retarget_frame` for compatibility with existing Isaac receivers.
   Use `--retarget_dds_version 2` when using Isaac with a v2 receiver.
 - **Camera calibration.** `--target robot` serves `data/calibration/igris_c_eyes_stereo.yaml`
-  (`data/` is git-ignored) to the headset; without the file the session runs but sends no
-  calibration. Create it on the machine the stereo camera is plugged into:
+  (`data/` is git-ignored) to the headset; without the file the session runs, sends no
+  calibration and answers the headset's request with the reason. Create it on the machine the stereo camera is plugged into:
   `pixi run python tools/capture_checkerboard.py`, then `pixi run python tools/calibrate_cams.py`.
   The simulator targets compute the calibration from the camera model in
   `source/igris_c_teleop/link/configs/stream.yaml`.
@@ -133,6 +133,16 @@ Variants:
   (port 9102). A recording made before protocol 3 (`.vrs1`) is refused.
 - **Protocol version.** The headset app and this repo must use the same `vr_link` protocol
   major version (3). On a mismatch the receiving side logs an error and closes the connection.
+  This repo speaks 3.1; a headset app on 3.0 keeps working and does not use what 3.1 adds
+  (retarget preview, stream requests, discovery).
+- **Network.** The headset connects to TCP 9100 (video and state), 9101 (calibration) and
+  9102 (poses). The stream also broadcasts a discovery beacon on UDP 9103 once per second on
+  every IPv4 interface that is up, so a 3.1 headset can list this PC; `--no_beacon` turns it off.
+- **Head camera.** The head colour camera is sent only while the headset asks for it.
+  `--head_rgb on` sends it always, `--head_rgb off` never.
+- **Retarget preview.** While the headset is stopped or paused and sends its live skeleton, the
+  producer publishes the pose it would give on `<ns>/teleop/retarget_preview` for the headset
+  display. It is not a robot command; `--no_preview` turns it off.
 - **Viewer.** The producer opens a MuJoCo window when a display is available.
 
 `pixi run producer -- --help` lists all options.
@@ -242,7 +252,8 @@ Before the first use on hardware, and after bumping a submodule or the SDK wheel
 
 Rollback to the unshaped reference: `--no_converge --arm_hold off`. Single switches:
 `--converge_joints all` (whole-body ramp), `--no_reconnect_converge`, `--no_resume_anchor`, `--no_source_timing`,
-`--no_viewer`, `--walk_stream_idle` (zero `cmd_vel` while Active and idle).
+`--no_viewer`, `--walk_stream_idle` (zero `cmd_vel` while Active and idle). Headset link:
+`--no_preview`, `--no_beacon`, `--head_rgb off`.
 
 ## Submodule
 

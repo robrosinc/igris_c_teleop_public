@@ -59,6 +59,7 @@ from ..types import (
     HAND_KEYPOINT_COUNT,
     ControllerInput,
     HandTrackingState,
+    PreviewTracking,
     TeleopState,
     TrackedPose,
     VRDevice,
@@ -120,37 +121,18 @@ def _append_hand_tracking(builder: flatbuffers.Builder, hand: HandTrackingState)
     return _fb.HandTrackingEnd(builder)
 
 
-def build_operator_record(
+def _append_tracking(
+    builder: flatbuffers.Builder,
     joints: list[Pose],
     valid_mask: int,
-    timestamp_ns: int,
-    head: Pose = ((0.0, 0.0, 0.0), (1.0, 0.0, 0.0, 0.0)),
-    left_input: ControllerInput = ControllerInput(),
-    right_input: ControllerInput = ControllerInput(),
-    left_hand: HandTrackingState | None = None,
-    right_hand: HandTrackingState | None = None,
-    record_toggle_count: int = 0,
-    teleop_state: TeleopState = TeleopState.UNKNOWN,
-    resume_count: int = 0,
-    seq: int = 0,
-) -> bytes:
-    """Pack one framed OperatorState record (tests, the recording converter, any Python-side sender).
-
-    ``valid_mask`` bit i marks body joint i valid; bit 24 marks the head
-    slot valid. When ``left_hand``/``right_hand`` are None the hand tables are
-    absent from the record. ``resume_count`` goes on the wire as
-    ``Control.resume_id``, ``timestamp_ns`` as ``Packet.time_ns``.
-    """
+    head: Pose,
+    left_hand_offset: int | None = None,
+    right_hand_offset: int | None = None,
+) -> int:
+    """Append one Tracking table (24 body joints, head, optional hand tables) and return its offset."""
 
     if len(joints) != BODY_JOINT_COUNT:
         raise ValueError(f"Expected {BODY_JOINT_COUNT} body joints, got {len(joints)}.")
-
-    builder = flatbuffers.Builder(2048)
-    left_offset = _append_controller_input(builder, left_input)
-    right_offset = _append_controller_input(builder, right_input)
-    left_hand_offset = None if left_hand is None else _append_hand_tracking(builder, left_hand)
-    right_hand_offset = None if right_hand is None else _append_hand_tracking(builder, right_hand)
-
     # Vectors of structs are written inline, last element first.
     _fb.TrackingStartBodyJointsVector(builder, BODY_JOINT_COUNT)
     for index in reversed(range(BODY_JOINT_COUNT)):
@@ -170,7 +152,58 @@ def build_operator_record(
         _fb.TrackingAddLeftHand(builder, left_hand_offset)
     if right_hand_offset is not None:
         _fb.TrackingAddRightHand(builder, right_hand_offset)
-    tracking_offset = _fb.TrackingEnd(builder)
+    return _fb.TrackingEnd(builder)
+
+
+_IDENTITY_POSE: Pose = ((0.0, 0.0, 0.0), (1.0, 0.0, 0.0, 0.0))
+
+
+def build_operator_record(
+    joints: list[Pose] | None,
+    valid_mask: int,
+    timestamp_ns: int,
+    head: Pose = _IDENTITY_POSE,
+    left_input: ControllerInput = ControllerInput(),
+    right_input: ControllerInput = ControllerInput(),
+    left_hand: HandTrackingState | None = None,
+    right_hand: HandTrackingState | None = None,
+    record_toggle_count: int = 0,
+    teleop_state: TeleopState = TeleopState.UNKNOWN,
+    resume_count: int = 0,
+    seq: int = 0,
+    preview_joints: list[Pose] | None = None,
+    preview_head: Pose = _IDENTITY_POSE,
+    preview_valid_mask: int = 0,
+) -> bytes:
+    """Pack one framed OperatorState record (tests, the recording converter, any Python-side sender).
+
+    ``valid_mask`` bit i marks body joint i valid; bit 24 marks the head
+    slot valid. When ``left_hand``/``right_hand`` are None the hand tables are
+    absent from the record. ``resume_count`` goes on the wire as
+    ``Control.resume_id``, ``timestamp_ns`` as ``Packet.time_ns``.
+
+    ``preview_joints`` (3.1) adds ``OperatorState.preview`` with its own head
+    and valid mask. ``joints=None`` leaves ``tracking`` out: the record a
+    Stopped headset sends while it shows a preview.
+    """
+
+    if joints is None and preview_joints is None:
+        raise ValueError("An OperatorState needs body joints, preview joints or both.")
+
+    builder = flatbuffers.Builder(2048)
+    left_offset = _append_controller_input(builder, left_input)
+    right_offset = _append_controller_input(builder, right_input)
+    left_hand_offset = None if left_hand is None else _append_hand_tracking(builder, left_hand)
+    right_hand_offset = None if right_hand is None else _append_hand_tracking(builder, right_hand)
+
+    tracking_offset = (
+        None
+        if joints is None
+        else _append_tracking(builder, joints, valid_mask, head, left_hand_offset, right_hand_offset)
+    )
+    preview_offset = (
+        None if preview_joints is None else _append_tracking(builder, preview_joints, preview_valid_mask, preview_head)
+    )
 
     _fb.InputStart(builder)
     _fb.InputAddLeft(builder, left_offset)
@@ -184,9 +217,12 @@ def build_operator_record(
     control_offset = _fb.ControlEnd(builder)
 
     _fb.OperatorStateStart(builder)
-    _fb.OperatorStateAddTracking(builder, tracking_offset)
+    if tracking_offset is not None:
+        _fb.OperatorStateAddTracking(builder, tracking_offset)
     _fb.OperatorStateAddInput(builder, input_offset)
     _fb.OperatorStateAddControl(builder, control_offset)
+    if preview_offset is not None:
+        _fb.OperatorStateAddPreview(builder, preview_offset)
     body = _fb.OperatorStateEnd(builder)
 
     payload = finish_uplink(builder, body, _fb.Message.OperatorState, seq=seq, time_ns=timestamp_ns)
@@ -256,6 +292,29 @@ def _decoded_hand_tracking(hand) -> HandTrackingState | None:
     return HandTrackingState(tracked=bool(hand.Tracked()), wrist=wrist, keypoints=tuple(keypoints))
 
 
+def _decoded_body_joints(tracking, body_joint_adapter: BodyJointAdapter | None) -> tuple[TrackedPose, ...]:
+    """The 24 body joints of a Tracking table, through ``body_joint_adapter`` when given."""
+
+    body_joints = []
+    for index in range(BODY_JOINT_COUNT):
+        pose = tracking.BodyJoints(index)
+        received_quat = (pose.Qw(), pose.Qx(), pose.Qy(), pose.Qz())
+        quat = (
+            received_quat if body_joint_adapter is None else body_joint_adapter(BODY_JOINT_NAMES[index], received_quat)
+        )
+        body_joints.append(_decoded_tracked_pose(pose, quat_wxyz=quat))
+    return tuple(body_joints)
+
+
+def _decoded_head(tracking) -> TrackedPose:
+    """The raw HMD pose of a Tracking table (never adapted)."""
+
+    head_pose = tracking.Head()
+    if head_pose is None:
+        return TrackedPose()
+    return _decoded_tracked_pose(head_pose, quat_wxyz=(head_pose.Qw(), head_pose.Qx(), head_pose.Qy(), head_pose.Qz()))
+
+
 def decode_operator_payload(
     payload: bytes,
     *,
@@ -266,7 +325,10 @@ def decode_operator_payload(
 
     Body joints pass through ``body_joint_adapter`` when given (called with the
     schema joint name and the wire wxyz quaternion, in BODY_JOINT_NAMES order);
-    with ``None`` they are returned raw. The head slot is always raw. Returns
+    with ``None`` they are returned raw. The head slot is always raw. The
+    preview input (3.1, ``OperatorState.preview``) is decoded the same way into
+    ``VRInputState.preview``; a record that carries only a preview decodes with
+    empty ``body_joints``, and a preview without 24 joints is ignored. Returns
     ``None`` for a packet with another body and on any malformed payload: the
     Python flatbuffers runtime has no verifier API (unlike C++), so a corrupt
     buffer surfaces as an arbitrary decoding exception and the record is
@@ -279,49 +341,37 @@ def decode_operator_payload(
             return None
         state = packet.body(UplinkKind.OPERATOR_STATE, _fb.OperatorState)
         tracking = state.Tracking()
-        if tracking is None or tracking.BodyJointsLength() != BODY_JOINT_COUNT:
-            logger.warning(
-                "Dropping OperatorState with %d body joints (expected %d).",
-                0 if tracking is None else tracking.BodyJointsLength(),
-                BODY_JOINT_COUNT,
+        joint_count = 0 if tracking is None else tracking.BodyJointsLength()
+        preview_table = state.Preview()
+        preview = None
+        if preview_table is not None and preview_table.BodyJointsLength() == BODY_JOINT_COUNT:
+            preview = PreviewTracking(
+                body_joints=_decoded_body_joints(preview_table, body_joint_adapter),
+                head=_decoded_head(preview_table),
             )
+        # A record with only preview input is what a Stopped headset sends: it carries nothing for the robot
+        # (empty body_joints), which every consumer of the skeleton already treats as "no skeleton".
+        if joint_count != BODY_JOINT_COUNT and (preview is None or joint_count != 0):
+            logger.warning("Dropping OperatorState with %d body joints (expected %d).", joint_count, BODY_JOINT_COUNT)
             return None
-
-        body_joints = []
-        for index in range(BODY_JOINT_COUNT):
-            pose = tracking.BodyJoints(index)
-            received_quat = (pose.Qw(), pose.Qx(), pose.Qy(), pose.Qz())
-            quat = (
-                received_quat
-                if body_joint_adapter is None
-                else body_joint_adapter(BODY_JOINT_NAMES[index], received_quat)
-            )
-            body_joints.append(_decoded_tracked_pose(pose, quat_wxyz=quat))
-
-        head_pose = tracking.Head()
-        if head_pose is None:
-            head = TrackedPose()
-        else:
-            head = _decoded_tracked_pose(
-                head_pose,
-                quat_wxyz=(head_pose.Qw(), head_pose.Qx(), head_pose.Qy(), head_pose.Qz()),
-            )
+        has_skeleton = joint_count == BODY_JOINT_COUNT
 
         controllers = state.Input()
         control = state.Control()
         return VRInputState(
             timestamp=timestamp,
-            head=head,
-            body_joints=tuple(body_joints),
+            head=_decoded_head(tracking) if has_skeleton else TrackedPose(),
+            body_joints=_decoded_body_joints(tracking, body_joint_adapter) if has_skeleton else (),
             left_input=_decoded_controller_input(None if controllers is None else controllers.Left()),
             right_input=_decoded_controller_input(None if controllers is None else controllers.Right()),
-            left_hand=_decoded_hand_tracking(tracking.LeftHand()),
-            right_hand=_decoded_hand_tracking(tracking.RightHand()),
+            left_hand=_decoded_hand_tracking(tracking.LeftHand()) if has_skeleton else None,
+            right_hand=_decoded_hand_tracking(tracking.RightHand()) if has_skeleton else None,
             connected=True,
             record_toggle_count=0 if control is None else control.RecordToggleCount(),
             teleop_state=TeleopState.UNKNOWN if control is None else TeleopState.from_wire(control.TeleopState()),
             resume_count=0 if control is None else int(control.ResumeId()),
             source_timestamp_ns=int(packet.time_ns),
+            preview=preview,
         )
     except Exception:  # unverifiable buffer, see docstring
         logger.warning("Dropping undecodable OperatorState record.", exc_info=True)

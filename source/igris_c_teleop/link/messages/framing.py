@@ -23,7 +23,9 @@ from importlib import metadata
 import flatbuffers
 
 PROTOCOL_MAJOR = 3
-PROTOCOL_MINOR = 0
+# 1 (vr_link 3.1.0): OperatorState.preview, StreamControl, RetargetPreview, CalibrationUnavailable, LinkStatus.dds_*,
+# Beacon. Additions only: a 3.0 peer skips what it does not know.
+PROTOCOL_MINOR = 1
 
 VRL3_MAGIC = 0x56524C33  # "VRL3"
 VRL3_MAGIC_BYTES = VRL3_MAGIC.to_bytes(4, "big")
