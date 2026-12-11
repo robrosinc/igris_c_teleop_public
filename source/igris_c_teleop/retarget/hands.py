@@ -1,4 +1,4 @@
-"""Normalized 12-motor finger command (``handcmd`` motor order) from VRS1 hand data.
+"""Normalized 12-motor finger command (``handcmd`` motor order) from the uplink hand data.
 
 Wraps gmr's ``igris_c_hand_command.HandCommandState``: 0 = open, 1 = closed;
 motor order 11..16 right hand, 21..26 left hand (thumb flexion, index, middle,
@@ -8,7 +8,9 @@ ring, little, thumb CMC).
 from __future__ import annotations
 
 import numpy as np
-from general_motion_retargeting.hand_retarget.igris_c_hand_command import (
+
+from ..link.types import VRInputState
+from .gmr.hand_retarget.igris_c_hand_command import (
     DEFAULT_CALIBRATION,
     HAND_COMMAND_DIM,
     MOTOR_IDS,
@@ -17,10 +19,9 @@ from general_motion_retargeting.hand_retarget.igris_c_hand_command import (
     HandCommandState,
     hand_keypoints_to_normalized,
 )
-from general_motion_retargeting.hand_retarget.igris_c_hand_command import (
+from .gmr.hand_retarget.igris_c_hand_command import (
     GRIP_FULL_COMMAND as GMR_GRIP_FULL_COMMAND,
 )
-from vr_link.types import VRInputState
 
 FINGER_SOURCES = ("auto", "hand", "grip", "none")
 

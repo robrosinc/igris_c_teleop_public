@@ -10,8 +10,8 @@ from __future__ import annotations
 import math
 
 import numpy as np
-from general_motion_retargeting.vr_uplink_convention import JOINT_CORRECTIONS_WXYZ, quat_mul_wxyz
-from vr_link.types import BODY_JOINT_NAMES, VRInputState
+from ..link.types import BODY_JOINT_NAMES, VRInputState
+from ..uplink.joint_convention import JOINT_CORRECTIONS_WXYZ, quat_mul_wxyz
 
 SPINE3_INDEX = BODY_JOINT_NAMES.index("Spine3")
 

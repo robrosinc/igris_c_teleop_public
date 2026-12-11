@@ -1,1 +1,1 @@
-"""Headset -> producer: the VRS1 uplink (live TCP or .vrs1 replay) and controller-button semantics."""
+"""Headset -> producer: the operator uplink (live TCP or a recorded byte stream) and controller-button semantics."""

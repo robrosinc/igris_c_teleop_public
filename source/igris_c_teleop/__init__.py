@@ -1,6 +1,6 @@
-"""igris_c_teleop: VRS1 headset teleoperation producer for the IGRIS-C policy runtime.
+"""igris_c_teleop: headset teleoperation producer for the IGRIS-C policy runtime.
 
-VRS1 (vr_system headset) -> GMR retargeting -> SDK DDS motion-reference frame for
+Headset uplink (vr_system, vr_link protocol 3) -> GMR retargeting -> SDK DDS motion-reference frame for
 ``igris_c_inference_node``; hand command and controller-driven control-mode
 requests go directly over igris_c_sdk DDS. No Redis, no Isaac, no hit-bench.
 """

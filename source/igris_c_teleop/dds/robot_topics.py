@@ -19,9 +19,9 @@ from dataclasses import dataclass
 from typing import Any, Generic, Protocol, TypeVar
 
 import numpy as np
-from vr_link.network.dds.subscribers import header_stamp_ns
-from vr_link.sources.dds_camera import normalize_frame_id, payload_bytes
 
+from ..link.network.dds.subscribers import header_stamp_ns
+from ..link.sources.dds_camera import normalize_frame_id, payload_bytes
 from ..retarget.hands import HAND_COMMAND_DIM, MOTOR_IDS
 from .channel import BODY_JOINT_COUNT, DdsChannel
 from .cmd_vel import DEFAULT_CMD_VEL_TOPIC

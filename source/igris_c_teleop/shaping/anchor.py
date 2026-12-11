@@ -24,6 +24,9 @@ the two foot joints: both are plain joint positions, independent of the
 per-joint orientation convention. The transform and the last placement
 survive a skeleton loss, so a reconnect (even after a headset restart with a
 new tracking origin) is aligned to the reference that was last published.
+The caller reports the connection edge (``connected_edge``): the transform is
+re-fixed there too, because a headset that stayed Active across the loss
+sends no Resume edge and the operator may have turned or walked meanwhile.
 """
 
 from __future__ import annotations
@@ -32,7 +35,7 @@ import logging
 import math
 
 import numpy as np
-from vr_link.types import TeleopState
+from ..link.types import TeleopState
 
 from .converge import ResumeEdge
 
@@ -103,11 +106,11 @@ class OperatorFrameAnchor:
             ]
         return out
 
-    def _realign(self, raw: HumanData) -> None:
+    def _realign(self, raw: HumanData, cause: str) -> None:
         placement = self._placement(raw)
         if placement is None:
             logger.warning(
-                "operator frame not re-anchored at this resume: the skeleton gives no heading (hip line too short)"
+                "operator frame not re-anchored at this %s: the skeleton gives no heading (hip line too short)", cause
             )
             return
         heading, center = placement
@@ -120,19 +123,30 @@ class OperatorFrameAnchor:
         self.yaw, self.shift = yaw, shift
         self.realigned += 1
         logger.info(
-            "operator frame re-anchored at resume: the operator turned %.1f deg and moved %.2f m while not streaming live",
+            "operator frame re-anchored at %s: the operator turned %.1f deg and moved %.2f m while not streaming live",
+            cause,
             math.degrees(_wrap(old_yaw - yaw)),
             float(np.linalg.norm(before - self._last_center)),
         )
 
-    def update(self, human: HumanData, *, teleop_state: TeleopState, resume_count: int = 0) -> HumanData:
-        """The skeleton to retarget for this record (a new dict; ``human`` is not modified)."""
+    def update(
+        self,
+        human: HumanData,
+        *,
+        teleop_state: TeleopState,
+        resume_count: int = 0,
+        connected_edge: bool = False,
+    ) -> HumanData:
+        """The skeleton to retarget for this record (a new dict; ``human`` is not modified).
+
+        ``connected_edge``: this is the first record after a skeleton loss; re-fix the transform like on a resume.
+        """
 
         edge = self._edge.update(teleop_state, resume_count)
         if not self.enabled:
             return human
-        if edge and self._last_heading is not None:
-            self._realign(human)
+        if (edge or connected_edge) and self._last_heading is not None:
+            self._realign(human, "resume" if edge else "reconnection")
         out = self._transform(human)
         placement = self._placement(out)
         if placement is not None:

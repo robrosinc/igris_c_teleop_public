@@ -7,9 +7,9 @@ hold, left thumbstick click -> motion preset ``HOME``.
 
 from __future__ import annotations
 
-from vr_link.types import VRInputState
+from ..link.types import VRInputState
 
-BUTTON_PRESSED_THRESHOLD = 0.5  # VRS1 buttons are floats (0/1 on current senders)
+BUTTON_PRESSED_THRESHOLD = 0.5  # uplink buttons are floats (0/1 on current senders)
 
 # event name -> (igris_c_sdk ControlModeCommandType constant name, preset_id)
 EVENT_TO_CONTROL_MODE: dict[str, tuple[str, str]] = {
@@ -24,7 +24,7 @@ def _pressed(value: float) -> bool:
 
 
 class ControllerEvents:
-    """Rising-edge detector turning VRS1 controller state into one-shot events.
+    """Rising-edge detector turning the uplink controller state into one-shot events.
 
     Right B -> ``lowcmd_start``, right thumbstick click -> ``stop``, left
     thumbstick click -> ``go_home``, each once per press while the skeleton is
@@ -55,7 +55,7 @@ class ConnectionSessions:
 
     The relayed ``record_toggle_count`` restarts when the headset reconnects.
     Recorders re-seed their parity rule when ``session_id`` changes
-    (``vr_link.messages.teleop_dds.RecordToggleTracker``), so each lost ->
+    (``link.messages.teleop_dds.RecordToggleTracker``), so each lost ->
     connected transition must produce a new id. Starts at 0 (never connected).
     """
 

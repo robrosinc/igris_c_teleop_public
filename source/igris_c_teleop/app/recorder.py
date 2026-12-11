@@ -1,10 +1,10 @@
 """Teleoperation recorder: stores what the robot publishes over DDS while the operator records.
 
-A process of its own, started by ``igris-c-teleop --record`` next to the producer and vr-link-stream
+A process of its own, started by ``igris-c-teleop --record`` next to the producer and the stream
 (or alone: ``python -m igris_c_teleop.app.recorder --dds_namespace <ns>``)::
 
     headset record toggle -> producer -> <ns>/vr/controller  -> this recorder
-    this recorder          -> <ns>/recording/state           -> vr-link-stream -> headset HUD
+    this recorder          -> <ns>/recording/state           -> stream -> headset HUD
 
 It only reads the robot: ``lowstate``, ``handstate``, ``robotstate``, the commands on the wire
 (``lowcmd``, ``handcmd``, ``cmd_vel``) and the selected camera streams. The one topic it writes is
@@ -25,11 +25,10 @@ import signal
 import time
 from pathlib import Path
 
-from vr_link.messages.teleop_dds import CONTROLLER_TOPIC as DEFAULT_CONTROLLER_TOPIC
-from vr_link.messages.teleop_dds import RECORDING_STATE_TOPIC as DEFAULT_RECORDING_STATE_TOPIC
-from vr_link.network.dds.teleop import ControllerStateSubscriber, RecordingStatePublisher, RecordingStateSubscriber
-
 from ..dds.channel import TOPIC_NAMINGS, DdsChannel
+from ..link.messages.teleop_dds import CONTROLLER_TOPIC as DEFAULT_CONTROLLER_TOPIC
+from ..link.messages.teleop_dds import RECORDING_STATE_TOPIC as DEFAULT_RECORDING_STATE_TOPIC
+from ..link.network.dds.teleop import ControllerStateSubscriber, RecordingStatePublisher, RecordingStateSubscriber
 from ..dds.cmd_vel import DEFAULT_CMD_VEL_TOPIC
 from ..dds.hand_cmd import DEFAULT_HAND_TOPIC
 from ..dds.robot_topics import DEFAULT_HANDSTATE_TOPIC, DEFAULT_LOWCMD_TOPIC, RobotTopicNames, RobotTopics

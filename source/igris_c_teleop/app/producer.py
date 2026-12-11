@@ -3,8 +3,8 @@
 Robot topics share the selected DDS domain, namespace, and topic naming.
 
 Pipeline
-  The headset sends VRS1 poses and controller state over TCP (port 9102 by
-  default). GMR retargets each new headset record, and the neck override uses
+  The headset sends poses and controller state over TCP (vr_link protocol 3
+  uplink, port 9102 by default). GMR retargets each new headset record, and the neck override uses
   the head pose to set the neck targets. --no_source_timing publishes on every
   loop tick.
   Arm hold freezes an arm while its bare hand is untracked. The convergence
@@ -22,7 +22,9 @@ DDS outputs
   gmr/refstate is an optional pose for the headset overlay (--ref_dds_topic).
   vr/controller relays controller state and recording toggles to recorders.
   teleop/motion_feedback sends convergence and arm-hold state to the headset
-    through vr-link-stream.
+    through the stream (app/stream.py).
+  teleop/retarget_preview carries the pose the headset's live preview skeleton
+    would give while stopped or paused (display only, --no_preview disables).
 
 Live startup
   1. Start the robot controller and DDS bridge.
@@ -48,9 +50,10 @@ Controller inputs
   --walk_stream_idle streams velocity throughout Active, including idle zeros.
 
 Reference-only playback
-  Use --reference_only with --replay_vrs1 to publish poses without hand,
+  Use --reference_only with --replay to publish poses without hand,
   walking, or mode commands. The replay task sets up a loopback namespace.
-     pixi run --locked replay -- path/to/recording.vrs1
+     pixi run --locked replay -- path/to/recording.vrl3
+  A protocol 2 recording (.vrs1) is refused.
 """
 
 from __future__ import annotations
@@ -64,12 +67,14 @@ import uuid
 from pathlib import Path
 
 import numpy as np
-from general_motion_retargeting.hand_retarget.igris_c_hand_command import HandSourceArbiter
-from vr_link.messages.teleop_dds import CONTROLLER_TOPIC as DEFAULT_CONTROLLER_TOPIC
-from vr_link.messages.teleop_dds import MOTION_FEEDBACK_TOPIC as DEFAULT_MOTION_FEEDBACK_TOPIC
-from vr_link.messages.teleop_dds import MotionFeedbackSample, controller_sample_from_vr_state
-from vr_link.network.dds.teleop import ControllerStatePublisher, MotionFeedbackPublisher
-from vr_link.types import TeleopState
+
+from ..link.messages.teleop_dds import CONTROLLER_TOPIC as DEFAULT_CONTROLLER_TOPIC
+from ..link.messages.teleop_dds import MOTION_FEEDBACK_TOPIC as DEFAULT_MOTION_FEEDBACK_TOPIC
+from ..link.messages.teleop_dds import RETARGET_PREVIEW_TOPIC as DEFAULT_RETARGET_PREVIEW_TOPIC
+from ..link.messages.teleop_dds import MotionFeedbackSample, controller_sample_from_vr_state
+from ..link.network.dds.teleop import ControllerStatePublisher, MotionFeedbackPublisher, RetargetPreviewPublisher
+from ..link.types import TeleopState
+from ..retarget.gmr.hand_retarget.igris_c_hand_command import HandSourceArbiter
 
 from ..dds import (
     DEFAULT_CMD_VEL_TOPIC,
@@ -90,6 +95,7 @@ from ..dds import (
 )
 from ..retarget.hands import FINGER_SOURCES, MOTOR_IDS, HandTargets
 from ..retarget.neck import NeckOverride, head_relative_neck_angles
+from ..retarget.preview import DEFAULT_PREVIEW_FPS, RetargetPreview
 from ..retarget.retarget_frame import FREE_JOINT_QPOS_SIZE, RetargetFramePayloadBuilder
 from ..shaping.anchor import OperatorFrameAnchor
 from ..shaping.arm_hold import SIDES, ArmHold
@@ -110,9 +116,9 @@ from ..uplink.walk import (
     ThumbstickWalk,
     WalkStream,
 )
-from ..uplink.vrs1_source import (
+from ..uplink.headset_source import (
     DEFAULT_POSE_PORT,
-    Vrs1FileSource,
+    RecordingFileSource,
     build_human_data,
     open_live_device,
     skeleton_complete,
@@ -135,19 +141,22 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=DEFAULT_TARGET,
         help="Robot or simulator target. Isaac defaults to the v1 reference format.",
     )
-    vr = parser.add_argument_group("VRS1 input")
-    vr.add_argument("--pose_host", type=str, default="0.0.0.0", help="Interface the VRS1 listener binds to.")
+    vr = parser.add_argument_group("headset input")
+    vr.add_argument("--pose_host", type=str, default="0.0.0.0", help="Interface the uplink listener binds to.")
     vr.add_argument(
-        "--pose_port", type=int, default=DEFAULT_POSE_PORT, help="TCP port the headset's VRS1 uplink connects to."
+        "--pose_port", type=int, default=DEFAULT_POSE_PORT, help="TCP port the headset's uplink connects to."
     )
     vr.add_argument(
         "--stale_timeout",
         type=float,
         default=0.5,
-        help="Seconds without a VRS1 record before the device counts as disconnected.",
+        help="Seconds without a headset record before the device counts as disconnected.",
     )
     vr.add_argument(
-        "--replay_vrs1", type=Path, default=None, help="Loop a .vrs1 recording instead of listening for the headset."
+        "--replay",
+        type=Path,
+        default=None,
+        help="Loop an uplink recording (protocol 3 records) instead of listening for the headset.",
     )
 
     retarget = parser.add_argument_group("retargeting")
@@ -265,11 +274,31 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         type=str,
         default=DEFAULT_MOTION_FEEDBACK_TOPIC,
         metavar="TOPIC",
-        help=f"Bare topic of the motion feedback (vr_link teleop_dds Joy_ layout: converging flag, per-arm hold; the "
-        f"progress axis is deprecated and sent as 0) that vr-link-stream turns into Signals for the headset HUD. "
+        help=f"Bare topic of the motion feedback (link teleop_dds Joy_ layout: converging flag, per-arm hold; the "
+        f"progress axis is deprecated and sent as 0) that the stream turns into Signals for the headset HUD. "
         f"Default {DEFAULT_MOTION_FEEDBACK_TOPIC}.",
     )
     dds.add_argument("--no_motion_feedback_dds", action="store_true", help="Do not publish the motion feedback on DDS.")
+    dds.add_argument(
+        "--preview_dds_topic",
+        type=str,
+        default=DEFAULT_RETARGET_PREVIEW_TOPIC,
+        metavar="TOPIC",
+        help=f"Bare topic of the retarget preview (link teleop_dds Joy_ layout: 31 joints + base pose) that the "
+        f"stream relays to the headset. Display only; no robot-side reader. Default {DEFAULT_RETARGET_PREVIEW_TOPIC}.",
+    )
+    dds.add_argument(
+        "--no_preview",
+        action="store_true",
+        help="Do not retarget the headset's preview skeleton (OperatorState.preview, vr_link 3.1) and do not publish "
+        "the retarget preview. The preview runs on its own retargeting instance outside Resuming / Active.",
+    )
+    dds.add_argument(
+        "--preview_fps",
+        type=float,
+        default=DEFAULT_PREVIEW_FPS,
+        help=f"Upper rate of the retarget preview (Hz). Default {DEFAULT_PREVIEW_FPS:.0f}.",
+    )
 
     walk = parser.add_argument_group("walk velocity (cmd_vel from the thumbsticks, robot walk mode)")
     walk.add_argument("--no_walk_dds", action="store_true", help="Do not publish cmd_vel (thumbsticks ignored).")
@@ -309,6 +338,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     converge = parser.add_argument_group("convergence ramp (reference starts at the robot's measured pose)")
     converge.add_argument(
         "--no_converge", action="store_true", help="Disable the ramp: the reference jumps to the operator as before."
+    )
+    converge.add_argument(
+        "--no_reconnect_converge",
+        action="store_true",
+        help="Do not treat a skeleton (re)connection like a resume (the rule before 2026-12-10): a headset that stayed "
+        "Active while its stream was lost for longer than --stale_timeout then gets no ramp, no operator frame "
+        "re-anchoring, no hand rate limit and no resume id echo, and the reference jumps to the live pose.",
     )
     converge.add_argument(
         "--converge_seconds",
@@ -445,13 +481,20 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit("DDS hand output needs a finger source other than 'none' (or pass --reference_only).")
     if not args.no_viewer and not args.viewer_fps > 0.0:
         raise SystemExit("--viewer_fps must be positive.")
+    # A recording replay has no preview: its output must stay what the recorded skeleton gives.
+    preview_enabled = not args.no_preview and args.replay is None
+    if preview_enabled and not args.preview_fps > 0.0:
+        raise SystemExit("--preview_fps must be positive.")
+    if preview_enabled and not args.preview_dds_topic.strip():
+        raise SystemExit("--preview_dds_topic must not be empty (use --no_preview).")
     velocity_lpf_hz = args.velocity_lpf_hz if args.velocity_lpf_hz > 0.0 else None
 
-    from general_motion_retargeting import GeneralMotionRetargeting
     from loop_rate_limiters import RateLimiter
 
+    from ..retarget.gmr import GeneralMotionRetargeting
+
     gmr = GeneralMotionRetargeting(
-        src_human="xrobot",
+        src_human="vr",
         tgt_robot=args.robot,
         actual_human_height=args.actual_human_height,
         verbose=False,
@@ -472,6 +515,17 @@ def main(argv: list[str] | None = None) -> int:
         yaw_sign=-1.0 if args.invert_neck_yaw else 1.0,
         pitch_sign=-1.0 if args.invert_neck_pitch else 1.0,
     )
+    # Display only: the pose the live skeleton would give while stopped / paused, on a retargeting instance of its
+    # own so the reference path's IK warm start is never touched (retarget/preview.py).
+    preview: RetargetPreview | None = None
+    if preview_enabled:
+        preview = RetargetPreview(
+            args.robot,
+            actual_human_height=args.actual_human_height,
+            fps=args.preview_fps,
+            yaw_sign=-1.0 if args.invert_neck_yaw else 1.0,
+            pitch_sign=-1.0 if args.invert_neck_pitch else 1.0,
+        )
     hands = HandTargets(args.finger_source)
     # Arm hold needs a per-hand source decision even when the finger command is off.
     hold_arbiter = HandSourceArbiter(None) if not hands.enabled else None
@@ -503,12 +557,13 @@ def main(argv: list[str] | None = None) -> int:
         in_step=not args.converge_per_joint,
         model=None if args.no_converge_root else gmr.model,
         ramp_indices=converge_qpos_indices(gmr.model, args.converge_joints),
+        reconnect_trigger=not args.no_reconnect_converge,
     )
     anchor = OperatorFrameAnchor(enabled=not args.no_resume_anchor)
     logger.info(
         "GMR %s: nq=%d dof=%d keybodies=%d; neck override -> qpos%s (ranges %s); fingers=%s; arm hold %s (release after %.2f s, %.2f rad/s); "
         "convergence ramp %s (%s: %d of %d joints, %.1f s, %.2f rad/s cap, hand %.2f/s, LowState max age %.2f s, "
-        "joints %s, root %s); resume anchor %s",
+        "joints %s, root %s); resume anchor %s; reconnection %s",
         args.robot,
         builder.nq,
         builder.dof_count,
@@ -532,6 +587,7 @@ def main(argv: list[str] | None = None) -> int:
         "per joint (--converge_per_joint)" if args.converge_per_joint else "in step",
         "feet-anchored" if converge.root_follows_ramp else "live",
         "on" if anchor.enabled else "off (--no_resume_anchor)",
+        "handled like a resume" if converge.reconnect_trigger else "not handled (--no_reconnect_converge)",
     )
 
     # Init order: viewer (unless --no_viewer) -> DDS channel -> service client (before any other reader) -> hand publisher ->
@@ -545,6 +601,7 @@ def main(argv: list[str] | None = None) -> int:
     ref_dds: RefStateDdsPublisher | None = None
     controller_dds: ControllerStatePublisher | None = None
     feedback_dds: MotionFeedbackPublisher | None = None
+    preview_dds: RetargetPreviewPublisher | None = None
     lowstate_dds: LowStateSubscriber | None = None
     mode_dds: RobotModeSubscriber | None = None
     device = None
@@ -578,6 +635,14 @@ def main(argv: list[str] | None = None) -> int:
         retarget_dds = RetargetFrameDdsPublisher(channel, args.retarget_dds_topic, version=args.retarget_dds_version)
         retarget_dds.publish_active(False, stamp=time.time())
         logger.info("Motion reference v%d on %s", args.retarget_dds_version, retarget_dds.resolved_topic)
+        if preview is not None:
+            preview_dds = RetargetPreviewPublisher(channel.sdk, args.preview_dds_topic)
+            logger.info(
+                "Retarget preview (31 joints + base, Joy_ type, display only; --no_preview disables) on %s, at most "
+                "%.0f Hz, only while the headset sends a preview skeleton outside Resuming / Active",
+                channel.resolve(args.preview_dds_topic),
+                preview.fps,
+            )
 
         if not args.reference_only:
             if events.enabled:
@@ -641,13 +706,13 @@ def main(argv: list[str] | None = None) -> int:
                 lowstate_dds = LowStateSubscriber(channel, args.lowstate_dds_topic)
                 mode_dds = RobotModeSubscriber(channel, args.robotstate_dds_topic)
                 logger.info(
-                    "Convergence ramp triggers: VRS1 teleop_state RESUMING, robot modes %s on %s",
+                    "Convergence ramp triggers: headset teleop_state RESUMING, robot modes %s on %s",
                     sorted(converge.low_level_modes),
                     mode_dds.resolved_topic,
                 )
-        if args.replay_vrs1 is not None:
-            device = Vrs1FileSource(args.replay_vrs1)
-            logger.info("Replaying %d VRS1 records from %s", len(device), args.replay_vrs1)
+        if args.replay is not None:
+            device = RecordingFileSource(args.replay)
+            logger.info("Replaying %d headset records from %s", len(device), args.replay)
         else:
             device = open_live_device(args.pose_host, args.pose_port, args.stale_timeout)
             logger.info("Listening for the headset pose uplink on %s:%d", args.pose_host, args.pose_port)
@@ -661,6 +726,7 @@ def main(argv: list[str] | None = None) -> int:
         sessions = ConnectionSessions()
         last_reference_error_log = 0.0
         last_dds_error_log = 0.0
+        last_preview_error_log = 0.0
         window_start = time.monotonic()
         window_count = 0
         window_ik_seconds = 0.0
@@ -719,6 +785,18 @@ def main(argv: list[str] | None = None) -> int:
                             logger.warning("cmd_vel DDS publish failed: %s", exc)
                             last_dds_error_log = time.time()
 
+            if preview_dds is not None:
+                # Before the connection branch: a record with a preview and no main skeleton (headset stopped) is not
+                # a skeleton connection, and nothing below runs for it.
+                try:
+                    preview_sample = preview.update(state)
+                    if preview_sample is not None:
+                        preview_dds.publish(preview_sample)
+                except Exception as exc:
+                    if time.time() - last_preview_error_log > 2.0:
+                        logger.warning("retarget preview failed (display only, the reference is not affected): %s", exc)
+                        last_preview_error_log = time.time()
+
             if not connected:
                 builder.reset()
                 hands.reset()
@@ -731,12 +809,17 @@ def main(argv: list[str] | None = None) -> int:
                 if hold_arbiter is not None:
                     hold_arbiter.reset()
                 if time.monotonic() - last_wait_log >= 5.0:
-                    # A TCP client may be attached without sending VRS1 records yet:
+                    # A TCP client may be attached without sending pose records yet:
                     # the headset streams poses only once its start countdown reaches Active.
                     logger.info(
-                        "Waiting for fresh VRS1 poses on port %d (no valid record within %.1fs); nothing is published",
+                        "Waiting for fresh headset poses on port %d (no valid record within %.1fs); "
+                        "nothing is published%s",
                         args.pose_port,
                         args.stale_timeout,
+                        ""
+                        if preview is None
+                        else " to the robot (retarget preview: %d samples so far, last IK %.1f ms)"
+                        % (preview.computed, 1e3 * preview.last_ik_seconds),
                     )
                     last_wait_log = time.monotonic()
                 rate.sleep()
@@ -771,8 +854,12 @@ def main(argv: list[str] | None = None) -> int:
                 # A Start/Resume keeps the operator's heading and position where the last retargeted skeleton had them
                 # (one rigid horizontal transform, re-fixed on the resume edge), so the reference shows no jump for a
                 # turn or a walk made while paused. Posture differences are left to the convergence ramp below.
+                # A skeleton reconnection is handled the same way: the headset may have stayed Active across the loss.
                 human = anchor.update(
-                    build_human_data(state), teleop_state=state.teleop_state, resume_count=state.resume_count
+                    build_human_data(state),
+                    teleop_state=state.teleop_state,
+                    resume_count=state.resume_count,
+                    connected_edge=connected_edge and converge.reconnect_trigger,
                 )
                 qpos = gmr.retarget(human, offset_to_ground=True)
                 window_ik_seconds += time.perf_counter() - ik_start
@@ -809,7 +896,7 @@ def main(argv: list[str] | None = None) -> int:
                             arm_hold_left=holding[0],
                             arm_hold_right=holding[1],
                             stamp_ns=int(now * 1e9),
-                            # The headset leaves Resuming for Active when this equals its VRState.resume_count.
+                            # The headset leaves Resuming for Active when this equals its resume id.
                             converged_resume_count=status.converged_resume_count,
                         )
                     )
@@ -975,6 +1062,8 @@ def main(argv: list[str] | None = None) -> int:
             controller_dds.close()
         if feedback_dds is not None:
             feedback_dds.close()
+        if preview_dds is not None:
+            preview_dds.close()
         if lowstate_dds is not None:
             lowstate_dds.close()
         if mode_dds is not None:

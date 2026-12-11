@@ -3,11 +3,11 @@
 One ``tick`` per recorder period:
 
 * the newest ``vr/controller`` sample (headset record toggle counter, relayed by the producer) goes
-  through vr_link's ``RecordToggleTracker``; one toggle starts a recording or ends the open one;
+  through ``link.messages.teleop_dds.RecordToggleTracker``; one toggle starts a recording or ends the open one;
 * while a recording is open, one row with the newest robot state and the camera frames that arrived
   since the last tick is handed to the writer (never blocking);
 * ``recording/state`` is published on every change and once per ``state_period_s``, which is what
-  vr-link-stream shows on the headset.
+  the stream shows on the headset.
 
 No SDK here: the topic readers, the controller subscriber and the state publisher are passed in.
 """
@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from vr_link.messages.teleop_dds import RecordingStateSample, RecordToggleTracker
+from ..link.messages.teleop_dds import RecordingStateSample, RecordToggleTracker
 
 from .cameras import CAMERA_STREAMS, CameraSelection, format_camera_selection
 from .writer import DEFAULT_MAX_QUEUE, SegmentWriter
@@ -44,7 +44,7 @@ class RecorderConfig:
     max_queue: int = DEFAULT_MAX_QUEUE
     min_free_gb: float = 5.0  # a recording does not start below this free space
     stop_free_gb: float = 1.0  # an open recording is closed below this free space
-    state_period_s: float = 0.1  # recording/state keepalive (vr-link-stream drops the flag after 1 s of silence)
+    state_period_s: float = 0.1  # recording/state keepalive (the stream drops the flag after 1 s of silence)
     controller_timeout_s: float = 1.0  # vr/controller silent this long: the toggle baseline is taken again
     disk_check_period_s: float = 1.0
     drain_timeout_s: float = 8.0  # shutdown waits this long for the writers
@@ -67,8 +67,8 @@ class RecorderSession:
         *,
         config: RecorderConfig,
         topics: Any,  # dds.robot_topics.RobotTopics
-        controller: Any,  # vr_link ControllerStateSubscriber: latest() -> (sample, received monotonic), count
-        publisher: Any,  # vr_link RecordingStatePublisher: publish(RecordingStateSample)
+        controller: Any,  # link ControllerStateSubscriber: latest() -> (sample, received monotonic), count
+        publisher: Any,  # link RecordingStatePublisher: publish(RecordingStateSample)
         selection: CameraSelection,
         meta: Mapping[str, Any] | None = None,
         clock: Callable[[], float] = time.monotonic,

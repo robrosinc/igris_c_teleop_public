@@ -1,6 +1,6 @@
 """Source timing: one reference frame per headset record, timed on the headset clock.
 
-The headset sends VRS1 records at its own frame rate (about 52 Hz with 13 to
+The headset sends uplink records at its own frame rate (about 52 Hz with 13 to
 28 ms gaps in a 2026-11 capture) while the producer polls the newest record at
 ``--target_fps`` (100 Hz). Retargeting on every poll publishes most poses
 twice and divides each motion step by the poll period: the published

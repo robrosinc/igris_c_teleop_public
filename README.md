@@ -39,20 +39,21 @@ igris_c_teleop
         ├─ DDS    hand command            ──>  robot
         ├─ DDS    walk velocity (cmd_vel)  ──>  robot or inference node (thumbsticks)
         ├─ DDS    control-mode request    ──>  robot   (controller buttons)
-        └─ DDS    motion feedback         ──>  headset HUD (via vr-link-stream)
+        └─ DDS    motion feedback         ──>  headset HUD (via stream)
 
-vr-link-stream (vr_link)   robot camera + robot state  ──>  headset   (started by `pixi run teleop`)
+stream                     robot camera + robot state (DDS)  ──>  headset   (started by `pixi run teleop`)
 recorder (optional)        robot state, commands, camera frames (DDS, read only)  ──>  files   (`--record`)
 ```
 
-Source layout follows the pipeline (`source/igris_c_teleop/`): `uplink` (headset input),
-`retarget`, `shaping`, `dds` (outputs), `recording` (the recorder), `app` (entry points).
+Source layout follows the pipeline (`source/igris_c_teleop/`): `link` (TCP link to the headset:
+pose receiver, video and robot-state sender), `uplink` (headset input), `retarget` (with the GMR
+subset in `retarget/gmr`), `shaping`, `dds` (outputs), `recording` (the recorder), `app` (entry points).
 
 ## Setup
 
 Requirements: Linux x86_64, git, [pixi](https://pixi.sh), network access to GitHub, conda-forge
-and PyPI. Pixi installs the pinned `igris_c_sdk` wheel and sets up the GMR and
-`vr_link` submodules for the environment.
+and PyPI. Pixi installs the pinned `igris_c_sdk` wheel and the `vr_link` submodule (wire schema)
+for the environment.
 
 ```bash
 git clone --recurse-submodules <this repo>
@@ -90,9 +91,9 @@ reference frames arrive.
    ```bash
    pixi run --locked teleop -- --dds_namespace igris_c_IG00 --dds_domain_id 0 --target robot
    ```
-   `teleop` runs the producer and `vr-link-stream` (camera and robot state back to the headset)
+   `teleop` runs the producer and the stream (camera and robot state back to the headset)
    as two supervised processes; `--record` adds the recorder as a third (see [Recording](#recording)).
-   `--target` names what the session drives: `robot`, `usb`, `mujoco`, `isaac` or `shm`. Extra
+   `--target` names what the session drives: `robot`, `mujoco` or `isaac`. Extra
    arguments are passed to the producer.
 
    Match both settings to the inference profile and the robot bridge.
@@ -117,12 +118,31 @@ Variants:
 - **Simulator.** `--target mujoco` or `--target isaac`. Isaac defaults to v1 on
   `<ns>/teleop/retarget_frame` for compatibility with existing Isaac receivers.
   Use `--retarget_dds_version 2` when using Isaac with a v2 receiver.
+- **Camera calibration.** `--target robot` serves `data/calibration/igris_c_eyes_stereo.yaml`
+  (`data/` is git-ignored) to the headset; without the file the session runs, sends no
+  calibration and answers the headset's request with the reason. Create it on the machine the stereo camera is plugged into:
+  `pixi run python tools/capture_checkerboard.py`, then `pixi run python tools/calibrate_cams.py`.
+  The simulator targets compute the calibration from the camera model in
+  `source/igris_c_teleop/link/configs/stream.yaml`.
 - **Producer alone.** `pixi run producer -- --dds_namespace igris_c_<unit>` runs without
-  `vr-link-stream`, for debugging and for replaying a recording (`--replay_vrs1 <file>.vrs1`).
+  the stream, for debugging and for replaying a recording (`--replay <file>.vrl3`).
   It cannot run a live session with `vr_system` v2.2.0 or newer: the headset stays in Resuming.
-- **Recording playback.** `pixi run --locked replay -- path/to/recording.vrs1`
+- **Recording playback.** `pixi run --locked replay -- path/to/recording.vrl3`
   plays back the pose on loopback in namespace `igris_c_replay`. It publishes
-  reference frames only.
+  reference frames only. A recording is the byte stream of the headset's uplink connection
+  (port 9102). A recording made before protocol 3 (`.vrs1`) is refused.
+- **Protocol version.** The headset app and this repo must use the same `vr_link` protocol
+  major version (3). On a mismatch the receiving side logs an error and closes the connection.
+  This repo speaks 3.1; a headset app on 3.0 keeps working and does not use what 3.1 adds
+  (retarget preview, stream requests, discovery).
+- **Network.** The headset connects to TCP 9100 (video and state), 9101 (calibration) and
+  9102 (poses). The stream also broadcasts a discovery beacon on UDP 9103 once per second on
+  every IPv4 interface that is up, so a 3.1 headset can list this PC; `--no_beacon` turns it off.
+- **Head camera.** The head colour camera is sent only while the headset asks for it.
+  `--head_rgb on` sends it always, `--head_rgb off` never.
+- **Retarget preview.** While the headset is stopped or paused and sends its live skeleton, the
+  producer publishes the pose it would give on `<ns>/teleop/retarget_preview` for the headset
+  display. It is not a robot command; `--no_preview` turns it off.
 - **Viewer.** The producer opens a MuJoCo window when a display is available.
 
 `pixi run producer -- --help` lists all options.
@@ -191,10 +211,11 @@ igris_c_<unit>` (`--help` lists its options).
 The policy applies the reference without a rate limit of its own, so the producer shapes it
 before publishing. All of these are on by default:
 
-- **Convergence ramp** (`--no_converge`). On Start / Resume and when the robot enters low-level
-  control, the upper-body reference ramps from the robot's measured pose to the operator's pose
-  instead of jumping. The waist and leg reference is not ramped; `--converge_joints all` ramps
-  every joint.
+- **Convergence ramp** (`--no_converge`). On Start / Resume, when the headset's skeleton stream
+  comes back after a loss, and when the robot enters low-level control, the upper-body reference
+  ramps from the robot's measured pose to the operator's pose instead of jumping. The waist and
+  leg reference is not ramped; `--converge_joints all` ramps every joint.
+  `--no_reconnect_converge` removes the stream-loss case.
 - **Resume anchor** (`--no_resume_anchor`). A turn or a walk the operator made while paused is
   not passed to the robot.
 - **Arm hold** (`--arm_hold off`). An arm whose bare hand leaves the headset's tracking view is
@@ -213,7 +234,8 @@ Before the first use on hardware, and after bumping a submodule or the SDK wheel
 1. `pixi run check-env` passes.
 2. With the headset **Active**, the inference node reports ready. Use `--measure_fps` to log
    the publication rate, about 52 Hz.
-   Publishing stops on headset disconnect and resumes on reconnect.
+   Publishing stops on headset disconnect and resumes on reconnect: the log shows
+   `convergence ramp started (skeleton (re)connected)` and the arms do not jump.
 3. Torque off: the hand command arrives on the bridge at 100 Hz; each controller button sends
    exactly one control-mode request per press.
 4. Torque on, safe posture: Pause the headset, move the arms away, Resume. The arms move
@@ -229,19 +251,22 @@ Before the first use on hardware, and after bumping a submodule or the SDK wheel
 7. Viewer: with `--measure_fps` the log still reports `loop` about 100 Hz with the window open.
 
 Rollback to the unshaped reference: `--no_converge --arm_hold off`. Single switches:
-`--converge_joints all` (whole-body ramp), `--no_resume_anchor`, `--no_source_timing`,
-`--no_viewer`, `--walk_stream_idle` (zero `cmd_vel` while Active and idle).
+`--converge_joints all` (whole-body ramp), `--no_reconnect_converge`, `--no_resume_anchor`, `--no_source_timing`,
+`--no_viewer`, `--walk_stream_idle` (zero `cmd_vel` while Active and idle). Headset link:
+`--no_preview`, `--no_beacon`, `--head_rgb off`.
 
-## Submodules
+## Submodule
 
-- `thirdparty/gmr`: fork of [GMR (General Motion Retargeting)](https://github.com/YanjieZe/GMR)
-  with the IGRIS-C robot model and VR uplink conventions added.
-- `thirdparty/vr_link`: headset protocol, TCP receiver and the `vr-link-stream` downlink sender.
+- `thirdparty/vr_link`: the wire schema shared with the headset app (protocol 3:
+  `vr_link_common.fbs`, `vr_link_uplink.fbs`, `vr_link_downlink.fbs` and their generated bindings). The TCP receiver, the downlink sender and the DDS helpers that used to
+  live there are in `source/igris_c_teleop/link` (the stream process is
+  `source/igris_c_teleop/app/stream.py`), the camera calibration tools in `tools/`.
 
 ## License
 
-`thirdparty/gmr` is a modified version of [GMR](https://github.com/YanjieZe/GMR),
-Copyright 2025 Yanjie Ze, released under the **MIT License**. The original license text is kept
-in `thirdparty/gmr/LICENSE` and applies to our modifications of that code as well. Robot assets
-bundled with GMR (for example `assets/unitree_g1`, `assets/pal_talos`) and vendored utilities
-carry their own license files next to them.
+`source/igris_c_teleop/retarget/gmr` holds the part of
+[GMR (General Motion Retargeting)](https://github.com/YanjieZe/GMR) this producer uses, copied
+from our fork `robrosinc/GMR` (f3f78b1): the retargeter, the IGRIS-C IK configuration and robot
+model, the hand command mapping and the motion utilities. GMR is Copyright 2025 Yanjie Ze and
+released under the **MIT License**; the license text is kept in
+`source/igris_c_teleop/retarget/gmr/LICENSE` and applies to our modifications of that code as well.

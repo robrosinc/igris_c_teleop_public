@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Fresh-clone setup for igris_c_teleop, end to end:
-#   1. submodules: gmr, vr_link (vr_link 2.1 carries no SDK of its own)
-#   2. pixi install          (GMR deps + editable vr_link + the igris_c_sdk
+#   1. submodule: vr_link (wire schema and its generated bindings)
+#   2. pixi install          (dependencies + editable vr_link + the igris_c_sdk
 #                             release wheel, a pypi URL dependency pinned by tag in pyproject.toml)
 #   3. pixi run check-env    (SDK import path under .pixi/envs, not shadowed)
 #
@@ -20,8 +20,8 @@ for tool in git pixi; do
   command -v "${tool}" >/dev/null 2>&1 || die "'${tool}' not found on PATH"
 done
 
-echo "== [1/3] submodules"
-git -C "${root}" submodule update --init thirdparty/gmr thirdparty/vr_link
+echo "== [1/3] submodule"
+git -C "${root}" submodule update --init thirdparty/vr_link
 
 echo "== [2/3] pixi install"
 pixi install --manifest-path "${root}/pyproject.toml"
