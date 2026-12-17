@@ -4,9 +4,11 @@ Open: viewer (unless --no_viewer) -> DDS channel -> reference publisher (inactiv
 service client (before any other reader) -> hand / walk publishers -> RefState -> controller relay and feedback
 publishers -> LowState / RobotState readers -> headset input.
 
-Close: headset input -> service worker -> hand publisher -> walk stop + publisher -> reference publisher (inactive
-state last) -> RefState, controller relay, feedback and preview publishers -> LowState / RobotState readers -> DDS
-channel -> viewer (last: it waits for the render thread).
+Close: headset input -> service worker -> LowState / RobotState readers -> hand publisher -> walk stop + publisher ->
+reference publisher (inactive state last) -> RefState, controller relay, feedback and preview publishers -> DDS
+channel -> viewer (last: it waits for the render thread). The readers go before any publisher: an SDK publisher's
+stop() keeps the GIL while CycloneDDS deletes the writer, and a reader callback waiting for the GIL at that moment
+blocks the delete for good.
 
 An endpoint that is off stays None. :meth:`ProducerIO.close` closes whatever :meth:`ProducerIO.open` got to, so it is
 called even when opening failed part way.
@@ -179,6 +181,11 @@ class ProducerIO:
         stages.modes.events.enabled = False
         if self.control is not None:
             self.control.close()
+        # Readers first: no state callback may be waiting for the GIL while a publisher's stop() holds it.
+        if self.lowstate_dds is not None:
+            self.lowstate_dds.close()
+        if self.mode_dds is not None:
+            self.mode_dds.close()
         if self.hand_dds is not None:
             self.hand_dds.close()
         if self.walk_dds is not None:
@@ -204,10 +211,6 @@ class ProducerIO:
             self.feedback_dds.close()
         if self.preview_dds is not None:
             self.preview_dds.close()
-        if self.lowstate_dds is not None:
-            self.lowstate_dds.close()
-        if self.mode_dds is not None:
-            self.mode_dds.close()
         if self.channel is not None:
             self.channel.release()
         if self.viewer is not None:
