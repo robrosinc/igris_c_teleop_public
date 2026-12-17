@@ -24,8 +24,9 @@ import flatbuffers
 
 PROTOCOL_MAJOR = 3
 # 1 (vr_link 3.1.0): OperatorState.preview, StreamControl, RetargetPreview, CalibrationUnavailable, LinkStatus.dds_*,
-# Beacon. Additions only: a 3.0 peer skips what it does not know.
-PROTOCOL_MINOR = 1
+# Beacon. 2 (vr_link 3.2.0): the control plane on 9102 (ControlRequest; ControlCatalog, ControlStatus,
+# ControlResult), sent only to a peer whose Hello says 3.2. Additions only: an older peer skips what it does not know.
+PROTOCOL_MINOR = 2
 
 VRL3_MAGIC = 0x56524C33  # "VRL3"
 VRL3_MAGIC_BYTES = VRL3_MAGIC.to_bytes(4, "big")

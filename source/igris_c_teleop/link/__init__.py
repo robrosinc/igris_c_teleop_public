@@ -19,7 +19,7 @@ from .network.tcp_device import (
     HEAD_VALID_BIT,
     BodyJointAdapter,
     Quat,
-    TcpVRDevice,
+    UplinkTcpServer,
     build_operator_record,
     decode_operator_payload,
 )
@@ -42,8 +42,8 @@ __all__ = [
     "HEAD_VALID_BIT",
     "HandTrackingState",
     "Quat",
-    "TcpVRDevice",
     "TrackedPose",
+    "UplinkTcpServer",
     "VRDevice",
     "VRInputState",
     "build_operator_record",

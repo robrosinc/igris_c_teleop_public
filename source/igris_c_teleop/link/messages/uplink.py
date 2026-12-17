@@ -25,6 +25,7 @@ class UplinkKind(enum.IntEnum):
     OPERATOR_STATE = _fb.Message.OperatorState
     CALIBRATION_REQUEST = _fb.Message.CalibrationRequest
     STREAM_CONTROL = _fb.Message.StreamControl  # 3.1, sent on the downlink connection (9100)
+    CONTROL_REQUEST = _fb.Message.ControlRequest  # 3.2, sent on the uplink connection (9102)
 
 
 @dataclass(frozen=True)

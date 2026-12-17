@@ -111,11 +111,11 @@ def _wait(predicate, timeout: float = 5.0) -> bool:
 # --- version ------------------------------------------------------------------------------
 
 
-def test_hello_announces_minor_1():
-    assert (PROTOCOL_MAJOR, PROTOCOL_MINOR) == (3, 1)
+def test_hello_announces_minor_2():
+    assert (PROTOCOL_MAJOR, PROTOCOL_MINOR) == (3, 2)
     server = _attached_server(send_calibration=False)
     hello = decode_hello(parse_downlink(RecordReader().feed(server._queue.get_nowait())[0]))
-    assert (hello.protocol_major, hello.protocol_minor) == (3, 1)
+    assert (hello.protocol_major, hello.protocol_minor) == (3, 2)
 
 
 # --- message round trips ------------------------------------------------------------------

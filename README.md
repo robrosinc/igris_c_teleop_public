@@ -171,8 +171,9 @@ Variants:
   (port 9102). A recording made before protocol 3 (`.vrs1`) is refused.
 - **Protocol version.** The headset app and this repo must use the same `vr_link` protocol
   major version (3). On a mismatch the receiving side logs an error and closes the connection.
-  This repo speaks 3.1; a headset app on 3.0 keeps working and does not use what 3.1 adds
-  (retarget preview, stream requests, discovery).
+  This repo speaks 3.2; a headset app on 3.0 or 3.1 keeps working and does not use what the later
+  minor versions add (3.1: retarget preview, stream requests, discovery; 3.2: the
+  [headset menu](#headset-menu-vr_link-32)).
 - **Network.** The headset connects to TCP 9100 (video and state), 9101 (calibration) and
   9102 (poses). The stream also broadcasts a discovery beacon on UDP 9103 once per second on
   every IPv4 interface that is up, so a 3.1 headset can list this PC; `--no_beacon` turns it off.
@@ -204,6 +205,21 @@ stick is pushed; on release five zero commands follow, then nothing. The phone a
 gamepad can therefore walk the robot while the sticks are idle, but do not drive from two of them
 at once. The robot uses it in walk mode and ignores it in low-level joint control. `--no_walk_dds`
 disables it.
+
+### Headset menu (vr_link 3.2)
+
+A 3.2 headset shows a menu that the producer serves on the uplink connection (port 9102); an older
+headset gets nothing there.
+
+- **ROBOT STATUS**: robot mode, E-stop, power, PDU and battery from `robotstate` and `pdustate`
+  (display only).
+- **Robot commands**: HOLD, HOME, WALK, LOW, WALK LOW, HAND INIT, and SIM RESET on a simulator
+  target. LOW is the same request as right B. While the robot is stopped, WALK, LOW and WALK LOW
+  wait for HOME. The texts and rules are drafts for the robot team to confirm before real-robot use.
+- **TELEOP · PC**: walk speed, turn rate and converge rate, changeable while the headset is
+  Stopped or Paused, for this producer run only.
+
+`--no_control` turns the menu off; `--no_robot_commands` turns off only its robot commands.
 
 ## Recording
 
@@ -287,11 +303,15 @@ Before the first use on hardware, and after bumping a submodule or the SDK wheel
    Active and the sticks idle, the phone app walks the robot as without the headset.
    Only then, in walk mode with torque on and a clear floor.
 7. Viewer: with `--measure_fps` the log still reports `loop` about 100 Hz with the window open.
+8. Headset menu (3.2 headset), in simulation first, then torque off: ROBOT STATUS matches the
+   robot, each robot command shows the robot's answer, and after HOLD the menu offers WALK, LOW
+   and WALK LOW again only once HOME has run.
 
 Rollback to the unshaped reference: `--no_converge --arm_hold off`. Single switches:
 `--converge_joints all` (whole-body ramp), `--no_reconnect_converge`, `--no_resume_anchor`, `--no_source_timing`,
 `--no_viewer`, `--walk_stream_idle` (zero `cmd_vel` while Active and idle). Headset link:
-`--no_preview`, `--no_beacon`, `--head_rgb off`.
+`--no_preview`, `--no_beacon`, `--head_rgb off`, `--no_control` (no headset menu),
+`--no_robot_commands` (menu without robot commands).
 
 ## Submodule
 

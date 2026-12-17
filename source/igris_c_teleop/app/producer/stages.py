@@ -4,6 +4,7 @@
   ModeRequests   controller buttons -> control-mode requests
   WalkCommand    thumbsticks -> cmd_vel (a stop burst on release, pause, skeleton loss and exit)
   PreviewStage   the preview skeleton -> retarget preview (display only, outside Resuming / Active)
+  ControlStage   control-plane requests -> results, item status -> the 9102 connection (control.stage)
   Retarget       a new record -> robot pose (resume anchor, GMR, neck); every tick -> hand command and hand sources
   Shaping        the pose -> arm hold -> convergence ramp; the hand command -> its ramp
   Outputs        motion feedback, HandCmd, RefState, controller relay, reference frame, viewer
@@ -24,6 +25,7 @@ from typing import Any
 
 import numpy as np
 
+from ...control.stage import ControlStage
 from ...link.messages.teleop_dds import MotionFeedbackSample, controller_sample_from_vr_state
 from ...link.types import TeleopState, VRInputState
 from ...retarget.gmr.hand_retarget.igris_c_hand_command import HandSourceArbiter
@@ -468,7 +470,8 @@ class Outputs:
 
 @dataclass
 class ProducerStages:
-    """The stages of one producer run; ``preview`` is None when the retarget preview is off."""
+    """The stages of one producer run; ``preview`` / ``control`` are None when the retarget preview / the control
+    plane is off."""
 
     headset: HeadsetInput
     modes: ModeRequests
@@ -477,6 +480,7 @@ class ProducerStages:
     retarget: Retarget
     shaping: Shaping
     outputs: Outputs
+    control: ControlStage | None = None
 
 
 def build_stages(args: argparse.Namespace, params: TeleopParams, *, preview_enabled: bool) -> ProducerStages:
@@ -504,7 +508,9 @@ def build_stages(args: argparse.Namespace, params: TeleopParams, *, preview_enab
     shaping = Shaping(
         params, model=retarget.gmr.model, nq=outputs.builder.nq, lowstate_available=not args.reference_only
     )
-    stages = ProducerStages(headset, modes, walk, preview, retarget, shaping, outputs)
+    # A recording replay has no headset to answer.
+    control = ControlStage() if not args.no_control and args.replay is None else None
+    stages = ProducerStages(headset, modes, walk, preview, retarget, shaping, outputs, control)
     _log_configuration(args, params, stages)
     return stages
 

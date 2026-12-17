@@ -19,7 +19,7 @@ from ...robot.dds.cmd_vel import DEFAULT_CMD_VEL_TOPIC
 from ...robot.dds.hand_cmd import DEFAULT_HAND_TOPIC
 from ...robot.dds.ref_state import DEFAULT_REF_TOPIC
 from ...robot.dds.retarget_frame import DEFAULT_RETARGET_TOPIC
-from ...robot.dds.state_readers import DEFAULT_LOWSTATE_TOPIC, DEFAULT_ROBOTSTATE_TOPIC
+from ...robot.dds.state_readers import DEFAULT_LOWSTATE_TOPIC, DEFAULT_PDUSTATE_TOPIC, DEFAULT_ROBOTSTATE_TOPIC
 from ...shaping.converge import CONVERGE_JOINT_SETS
 from ...uplink.headset_source import DEFAULT_POSE_PORT
 from ...uplink.walk import DEFAULT_DEADZONE, DEFAULT_MAX_LINEAR, DEFAULT_MAX_YAW_RATE
@@ -48,13 +48,32 @@ DDS outputs
     receiver. Set --retarget_dds_version to select a format explicitly.
   handcmd carries the finger targets directly to the robot.
   cmd_vel carries the thumbstick walking commands. --no_walk_dds disables it.
-  service/control_mode/request carries controller button requests.
+  service/control_mode/request carries controller button requests and the
+    headset menu's robot commands; service/hand_init/request and
+    service/mujoco_sim/request carry the menu's HAND INIT and SIM RESET.
   gmr/refstate is an optional pose for the headset overlay (--ref_dds_topic).
   vr/controller relays controller state and recording toggles to recorders.
   teleop/motion_feedback sends convergence and arm-hold state to the headset
     through the stream (app/stream.py).
   teleop/retarget_preview carries the pose the headset's live preview skeleton
     would give while stopped or paused (display only, --no_preview disables).
+
+Control plane (vr_link 3.2, on the uplink connection)
+  To a headset whose Hello says 3.2 the producer sends its control items and
+  their state on the uplink connection (port 9102 by default) and answers its
+  requests. The items are the ROBOT STATUS readouts from robotstate and
+  pdustate (display only) and the TELEOP · PC values WALK SPEED
+  (--walk_max_linear), TURN RATE (--walk_max_yaw_rate) and CONVERGE RATE
+  (--converge_max_rad_s): the headset menu may change them while it is
+  Stopped or Paused, for this producer run only. An older headset gets
+  nothing on that connection. --no_control turns it off; a --replay run has
+  none.
+  The robot commands HOLD, HOME, WALK, LOW, WALK LOW, HAND INIT and, for a
+  simulator target, SIM RESET switch the robot's mode, start a motion or
+  initialize the hands. Their texts and rules are DRAFTS for the robot team
+  to confirm before real-robot use. --no_robot_commands turns them off;
+  --no_mode_events turns off the control-mode ones (HOLD to WALK LOW) along
+  with the buttons.
 
 Live startup
   1. Start the robot controller and DDS bridge.
@@ -113,6 +132,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         type=Path,
         default=None,
         help="Loop an uplink recording (protocol 3 records) instead of listening for the headset.",
+    )
+    vr.add_argument(
+        "--no_control",
+        action="store_true",
+        help="No control plane (vr_link 3.2) on the uplink connection: the PC writes nothing on it, like a 3.1 PC, "
+        "and a 3.2 headset shows no robot status. A --replay run has none either.",
     )
 
     retarget = parser.add_argument_group("retargeting")
@@ -190,7 +215,22 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--control_mode_timeout_ms", type=int, default=3000, help="Service timeout per control-mode request."
     )
     dds.add_argument(
-        "--no_mode_events", action="store_true", help="Ignore controller buttons (no control-mode requests)."
+        "--hand_init_timeout_ms",
+        type=int,
+        default=15000,
+        help="Service timeout of the menu's HAND INIT (DRAFT: the igris_c bridge allows its hand-init path up to "
+        "15 s).",
+    )
+    dds.add_argument(
+        "--no_mode_events",
+        action="store_true",
+        help="Ignore controller buttons and refuse the menu's control-mode commands (no control-mode requests).",
+    )
+    dds.add_argument(
+        "--no_robot_commands",
+        action="store_true",
+        help="No robot commands from the headset menu (the ROBOT page's buttons show as off); the controller "
+        "buttons stay as they are.",
     )
     dds.add_argument(
         "--retarget_dds_version",
@@ -202,6 +242,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--retarget_dds_topic",
         default=DEFAULT_RETARGET_TOPIC,
         help=f"Bare reference topic (default: {DEFAULT_RETARGET_TOPIC}).",
+    )
+    dds.add_argument(
+        "--pdustate_dds_topic",
+        type=str,
+        default=DEFAULT_PDUSTATE_TOPIC,
+        help="Bare PduState topic (E-stop, power relays, PDU, battery: rows of the control plane).",
     )
     dds.add_argument(
         "--ref_dds_topic",
@@ -268,13 +314,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--walk_max_linear",
         type=float,
         default=DEFAULT_MAX_LINEAR,
-        help="Walk speed (vx, vy) at full left-stick deflection (m/s); gamepad kMaxLinear.",
+        help="Walk speed (vx, vy) at full left-stick deflection (m/s); gamepad kMaxLinear. Start value of the menu's "
+        "WALK SPEED (0.25 .. 1.0 in steps of 0.05).",
     )
     walk.add_argument(
         "--walk_max_yaw_rate",
         type=float,
         default=DEFAULT_MAX_YAW_RATE,
-        help="Turn rate at full right-stick deflection (rad/s); gamepad kMaxAngular.",
+        help="Turn rate at full right-stick deflection (rad/s); gamepad kMaxAngular. Start value of the menu's "
+        "TURN RATE (0.3 .. 1.0 in steps of 0.1).",
     )
     walk.add_argument(
         "--walk_deadzone",
@@ -311,7 +359,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "peaks at the rate cap and all joints move in step.",
     )
     converge.add_argument(
-        "--converge_max_rad_s", type=float, default=0.6, help="Per-joint rate cap while converging (0 = no cap)."
+        "--converge_max_rad_s",
+        type=float,
+        default=0.6,
+        help="Per-joint rate cap while converging (0 = no cap). Start value of the menu's CONVERGE RATE (0.5 .. 1.5 in "
+        "steps of 0.1); with 0 the menu cannot change it.",
     )
     converge.add_argument(
         "--converge_per_joint",
@@ -358,7 +410,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--robotstate_dds_topic",
         type=str,
         default=DEFAULT_ROBOTSTATE_TOPIC,
-        help="Bare RobotState topic (control mode).",
+        help="Bare RobotState topic (control mode: entry into a low-level mode starts the ramp; the ROBOT MODE row "
+        "of the control plane).",
     )
 
     hold = parser.add_argument_group("arm hold (bare hand untracked)")

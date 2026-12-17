@@ -18,6 +18,11 @@ keypoints), ``input`` (both controllers: triggers, grips, buttons,
 thumbsticks) and ``control`` (teleop state, resume id, record toggle count).
 ``Packet.time_ns`` is the headset clock of the snapshot.
 
+Control plane (vr_link 3.2): with an :class:`~.uplink_control.UplinkControl` attached, a headset whose ``Hello`` says
+3.2 or newer also sends ``ControlRequest`` records here, and the PC answers on the same socket (its ``Hello``, the
+catalog, status and results; :mod:`.uplink_control`). To an older headset, or without a control object, the PC writes
+nothing on this connection.
+
 Body joints pass through the optional per-joint ``body_joint_adapter`` the
 consumer supplies (``None`` = raw wire quaternions). This is where a
 retargeting consumer maps the sender's bone-frame convention onto its own (the
@@ -45,11 +50,13 @@ from collections.abc import Callable
 import flatbuffers
 import vr_link_uplink_generated as _fb
 
+from ..messages.control import decode_control_request
 from ..messages.framing import (
     PROTOCOL_MAJOR,
     U32_MASK,
     UPLINK_MAX_PAYLOAD_BYTES,
     FramingError,
+    HelloInfo,
     RecordReader,
     frame_payload,
 )
@@ -65,6 +72,7 @@ from ..types import (
     VRDevice,
     VRInputState,
 )
+from .uplink_control import CONTROL_MIN_MINOR, UplinkControl
 
 logger = logging.getLogger(__name__)
 
@@ -378,7 +386,7 @@ def decode_operator_payload(
         return None
 
 
-class TcpVRDevice(VRDevice):
+class UplinkTcpServer(VRDevice):
     """Receives the device-fused 24-joint skeleton over a dedicated TCP socket.
 
     A daemon thread accepts one client at a time, reassembles the framed
@@ -388,6 +396,9 @@ class TcpVRDevice(VRDevice):
     the newest payload into a :class:`VRInputState` (through
     ``body_joint_adapter`` when given), reporting ``connected=False`` when no
     client is attached or no record arrived within ``stale_timeout`` seconds.
+
+    With ``control`` given, a 3.2 headset's connection also carries the control plane (:mod:`.uplink_control`):
+    requests are queued there whatever the pose stream does, and its writer thread sends the PC's records.
     """
 
     def __init__(
@@ -396,11 +407,14 @@ class TcpVRDevice(VRDevice):
         port: int = 9102,
         stale_timeout: float = 0.5,
         body_joint_adapter: BodyJointAdapter | None = None,
+        control: UplinkControl | None = None,
     ) -> None:
         self._host = host
         self._port = port
         self._stale_timeout = stale_timeout
         self._body_joint_adapter = body_joint_adapter
+        self.control = control
+        self._connections = 0  # number of the newest accepted connection
 
         self._lock = threading.Lock()
         self._latest_payload: bytes | None = None  # newest OperatorState packet payload
@@ -425,9 +439,9 @@ class TcpVRDevice(VRDevice):
         server.listen(1)
         server.settimeout(_ACCEPT_POLL_SEC)
         self._server_socket = server
-        self._thread = threading.Thread(target=self._run, name="tcp-vr-device", daemon=True)
+        self._thread = threading.Thread(target=self._run, name="uplink-tcp-server", daemon=True)
         self._thread.start()
-        logger.info("TCP VR device listening on %s:%d", self._host, self._port)
+        logger.info("Uplink TCP server listening on %s:%d", self._host, self._port)
 
     def close(self) -> None:
         """Stop the receive thread and close the listening socket."""
@@ -483,22 +497,32 @@ class TcpVRDevice(VRDevice):
                 break
 
             conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            self._connections += 1
+            connection = self._connections
             logger.info("VR pose client connected from %s:%d", addr[0], addr[1])
             with self._lock:
                 self._client_attached = True
 
             try:
-                self._receive_loop(conn)
+                self._receive_loop(conn, connection)
             finally:
                 with self._lock:
                     self._client_attached = False
                     self._latest_payload = None
+                if self.control is not None:
+                    # Wake a control writer blocked in sendall before waiting for it.
+                    try:
+                        conn.shutdown(socket.SHUT_RDWR)
+                    except OSError:
+                        pass
+                    self.control.close_session(connection)
                 conn.close()
                 logger.info("VR pose connection closed. Waiting for next client...")
 
-    def _receive_loop(self, conn: socket.socket) -> None:
+    def _receive_loop(self, conn: socket.socket, connection: int) -> None:
         reader = RecordReader(max_payload_bytes=UPLINK_MAX_PAYLOAD_BYTES)
         greeted = False
+        control_open = False
         while not self._stop_requested.is_set():
             readable, _, _ = select.select([conn], [], [], _ACCEPT_POLL_SEC)
             if not readable:
@@ -523,14 +547,17 @@ class TcpVRDevice(VRDevice):
             for payload in payloads:
                 kind = self._payload_kind(payload)
                 if not greeted:
-                    reason = self._check_hello(payload, kind)
+                    reason, hello = self._check_hello(payload, kind)
                     if reason is not None:
                         self._reject(reason)
                         return
                     greeted = True
+                    control_open = self._open_control(conn, connection, hello)
                     continue
                 if kind is UplinkKind.OPERATOR_STATE:
                     newest = payload
+                elif kind is UplinkKind.CONTROL_REQUEST:
+                    self._read_control_request(payload, connection, control_open)
             if newest is not None:
                 with self._lock:
                     self._latest_payload = newest
@@ -546,19 +573,48 @@ class TcpVRDevice(VRDevice):
             return None
 
     @staticmethod
-    def _check_hello(payload: bytes, kind: UplinkKind | None) -> str | None:
-        """None when ``payload`` is a Hello of this protocol version, else the reason to close."""
+    def _check_hello(payload: bytes, kind: UplinkKind | None) -> tuple[str | None, HelloInfo | None]:
+        """``(None, hello)`` when ``payload`` is a Hello of this protocol version, else ``(reason to close, None)``."""
 
         if kind is not UplinkKind.HELLO:
-            return f"the first record is {'unparsable' if kind is None else kind.name}, not a Hello"
+            return f"the first record is {'unparsable' if kind is None else kind.name}, not a Hello", None
         try:
             hello = decode_uplink_hello(parse_uplink(payload)).check()
         except FramingError as error:
-            return str(error)
+            return str(error), None
         logger.info(
             "Headset protocol %d.%d (%s)", hello.protocol_major, hello.protocol_minor, hello.sender or "no sender"
         )
-        return None
+        return None, hello
+
+    def _open_control(self, conn: socket.socket, connection: int, hello: HelloInfo) -> bool:
+        """Open the control plane on this connection when there is one and the headset says 3.2 or newer."""
+
+        if self.control is None:
+            return False
+        if hello.protocol_minor < CONTROL_MIN_MINOR:
+            logger.info(
+                "Control plane off on this connection: the headset speaks %d.%d (needs %d.%d)",
+                hello.protocol_major,
+                hello.protocol_minor,
+                PROTOCOL_MAJOR,
+                CONTROL_MIN_MINOR,
+            )
+            return False
+        self.control.open_session(conn, connection)
+        logger.info("Control plane on (connection %d)", connection)
+        return True
+
+    def _read_control_request(self, payload: bytes, connection: int, control_open: bool) -> None:
+        if not control_open:
+            logger.warning("Ignoring a ControlRequest: the control plane is not open on this connection")
+            return
+        try:
+            request = decode_control_request(parse_uplink(payload))
+        except Exception:  # unverifiable buffer or request_id 0: nothing to answer
+            logger.warning("Dropping an undecodable ControlRequest record.", exc_info=True)
+            return
+        self.control.push_request(connection, request)
 
     def _reject(self, reason: str) -> None:
         """Log why the connection is closed; a headset retrying in a loop is not logged every time."""

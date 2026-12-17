@@ -2,7 +2,7 @@
 
 One tick:
   1. headset record -> connection, session, Active (HeadsetInput); the active-state message on an Active edge
-  2. control-mode requests, cmd_vel, retarget preview: every tick, connected or not
+  2. control-mode requests, cmd_vel, retarget preview, control plane: every tick, connected or not
   3. skeleton lost: reset every stage, publish nothing else, wait for the next tick
   4. connected: hand command and sources every tick; for a new record (or the first after a (re)connection) the pose
      (Retarget) and its shaping (Shaping); then the hand command's ramp
@@ -75,6 +75,8 @@ def _run(args: argparse.Namespace, io: ProducerIO, stages: ProducerStages, rate,
         stages.walk.step(tick, io.walk_dds)
         if stages.preview is not None:
             stages.preview.step(tick.state, io.preview_dds)
+        if stages.control is not None:
+            stages.control.step(io.control_link, io.control_items)
 
         if not tick.connected:
             outputs.reset()

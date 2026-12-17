@@ -1,9 +1,10 @@
 """TeleopParams: the producer's tunable values, grouped by the stage that uses them.
 
-Read once from the command line (:meth:`TeleopParams.from_args`) and frozen. They are the values a runtime control
-plane may change later; which of them may change while the producer runs, and how a change is applied, is not decided
-here. Endpoints, topics, rates and the switches that turn a whole output on or off are not parameters: they stay
-command-line options, read where the endpoints are opened (:mod:`.io`).
+Read once from the command line (:meth:`TeleopParams.from_args`) and frozen: they are the start values. Three of them
+may change while the producer runs, through the control plane (:mod:`.settings`, section TELEOP · PC): the walk
+maxima and the converge rate cap. The change goes to the stage object that uses the value, not here. Endpoints,
+topics, rates and the switches that turn a whole output on or off are not parameters: they stay command-line
+options, read where the endpoints are opened (:mod:`.io`).
 """
 
 from __future__ import annotations

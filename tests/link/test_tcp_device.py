@@ -297,10 +297,10 @@ def test_malformed_keypoint_count_degrades_to_untracked():
 
 
 def test_default_port_is_9102():
-    assert inspect.signature(tcp.TcpVRDevice).parameters["port"].default == 9102
+    assert inspect.signature(tcp.UplinkTcpServer).parameters["port"].default == 9102
 
 
-def _receive_one(vr_device: tcp.TcpVRDevice, stream: bytes, wait_s: float = 5.0):
+def _receive_one(vr_device: tcp.UplinkTcpServer, stream: bytes, wait_s: float = 5.0):
     """Send ``stream`` on one connection and poll until a connected state arrives (or ``wait_s`` passes)."""
 
     vr_device.start()
@@ -323,7 +323,7 @@ def _receive_one(vr_device: tcp.TcpVRDevice, stream: bytes, wait_s: float = 5.0)
 def test_device_receives_operator_state_over_socket():
     """End-to-end: real socket, receive thread, advance() sees the input."""
 
-    device = tcp.TcpVRDevice(host="127.0.0.1", port=0)
+    device = tcp.UplinkTcpServer(host="127.0.0.1", port=0)
     state = _receive_one(device, HELLO + _record(grip=0.6))
     assert state is not None and state.connected
     assert state.right_input.grip == pytest.approx(0.6, abs=1e-6)
@@ -332,21 +332,21 @@ def test_device_receives_operator_state_over_socket():
 
 
 def test_device_passes_adapter_through_advance():
-    state = _receive_one(tcp.TcpVRDevice(host="127.0.0.1", port=0, body_joint_adapter=_swap_wx), HELLO + _record())
+    state = _receive_one(tcp.UplinkTcpServer(host="127.0.0.1", port=0, body_joint_adapter=_swap_wx), HELLO + _record())
     assert state is not None and state.connected
     assert state.body_joints[0].quat_wxyz == pytest.approx((0.0, 1.0, 0.0, 0.0), abs=1e-6)
     assert state.head.quat_wxyz == pytest.approx((1.0, 0.0, 0.0, 0.0), abs=1e-6)
 
 
 def test_device_rejects_a_connection_without_hello():
-    device = tcp.TcpVRDevice(host="127.0.0.1", port=0)
+    device = tcp.UplinkTcpServer(host="127.0.0.1", port=0)
     state = _receive_one(device, _record(), wait_s=0.5)
     assert state is not None and not state.connected
     assert device.rejected_connections == 1
 
 
 def test_device_rejects_a_protocol_2_headset():
-    device = tcp.TcpVRDevice(host="127.0.0.1", port=0)
+    device = tcp.UplinkTcpServer(host="127.0.0.1", port=0)
     vrs1 = struct.pack(">II", 0x56525331, 64) + b"x" * 64
     state = _receive_one(device, vrs1 + vrs1, wait_s=0.5)
     assert state is not None and not state.connected
@@ -357,7 +357,7 @@ def test_device_rejects_another_major_version(monkeypatch):
     monkeypatch.setattr(framing, "PROTOCOL_MAJOR", PROTOCOL_MAJOR + 1)
     newer_hello = frame_payload(build_uplink_hello_payload(seq=0))
     monkeypatch.setattr(framing, "PROTOCOL_MAJOR", PROTOCOL_MAJOR)
-    device = tcp.TcpVRDevice(host="127.0.0.1", port=0)
+    device = tcp.UplinkTcpServer(host="127.0.0.1", port=0)
     state = _receive_one(device, newer_hello + _record(), wait_s=0.5)
     assert state is not None and not state.connected
     assert device.rejected_connections == 1

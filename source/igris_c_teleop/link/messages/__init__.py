@@ -15,6 +15,7 @@ never touch FlatBuffers directly:
   :mod:`.signals` (producer feedback, recording flag, source kind, DDS settings)
 * :mod:`.preview`     ``RetargetPreview`` (3.1)
 * :mod:`.beacon`      ``Beacon`` (3.1, UDP discovery)
+* :mod:`.control`     ``ControlRequest``, ``ControlCatalog``, ``ControlStatus``, ``ControlResult`` (3.2, port 9102)
 
 The uplink ``OperatorState`` body is built and decoded in
 :mod:`..network.tcp_device`.
@@ -59,6 +60,25 @@ from .calibration import (  # noqa: F401
     build_calibration_unavailable_payload,
     decode_calibration,
     decode_calibration_unavailable,
+)
+from .control import (  # noqa: F401
+    ControlHud,
+    ControlItem,
+    ControlItemState,
+    ControlKind,
+    ControlOutcome,
+    ControlPage,
+    ControlRequestInfo,
+    ControlResultInfo,
+    ControlTone,
+    build_control_catalog_payload,
+    build_control_request_payload,
+    build_control_result_payload,
+    build_control_status_payload,
+    decode_control_catalog,
+    decode_control_request,
+    decode_control_result,
+    decode_control_status,
 )
 from .preview import build_retarget_preview_payload  # noqa: F401
 from .robot_state import (  # noqa: F401
