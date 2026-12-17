@@ -1,1 +1,1 @@
-"""Network endpoints: downlink server, uplink receiver, calibration server, DDS."""
+"""Network endpoints: downlink server, uplink receiver, calibration server, discovery beacon."""

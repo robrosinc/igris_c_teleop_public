@@ -1,8 +1,7 @@
-"""Controller button edge detection and the button -> robot control-mode mapping.
+"""Controller button edge detection: one-shot events from the uplink controller state.
 
-Same mapping as the retired ``igris_c_gmt_public`` ``gmr_control_mode_dds_bridge``:
-right B -> low-level joint control, right thumbstick click -> joint position
-hold, left thumbstick click -> motion preset ``HOME``.
+Right B -> ``teleop_start``, right thumbstick click -> ``stop``, left thumbstick click
+-> ``go_home``. What each event requests from the robot is ``robot.modes.EVENT_TO_CONTROL_MODE``.
 """
 
 from __future__ import annotations
@@ -11,12 +10,7 @@ from ..link.types import VRInputState
 
 BUTTON_PRESSED_THRESHOLD = 0.5  # uplink buttons are floats (0/1 on current senders)
 
-# event name -> (igris_c_sdk ControlModeCommandType constant name, preset_id)
-EVENT_TO_CONTROL_MODE: dict[str, tuple[str, str]] = {
-    "lowcmd_start": ("CONTROL_MODE_CMD_LOW_LEVEL_JOINT_CONTROL", ""),
-    "stop": ("CONTROL_MODE_CMD_JOINT_POSITION_HOLD", ""),
-    "go_home": ("CONTROL_MODE_CMD_MOTION_PRESET", "HOME"),
-}
+EVENT_NAMES: tuple[str, ...] = ("teleop_start", "stop", "go_home")
 
 
 def _pressed(value: float) -> bool:
@@ -26,14 +20,14 @@ def _pressed(value: float) -> bool:
 class ControllerEvents:
     """Rising-edge detector turning the uplink controller state into one-shot events.
 
-    Right B -> ``lowcmd_start``, right thumbstick click -> ``stop``, left
+    Right B -> ``teleop_start``, right thumbstick click -> ``stop``, left
     thumbstick click -> ``go_home``, each once per press while the skeleton is
     connected. Nothing fires on connect or disconnect: a lost link must not
     change the robot's control mode without operator intent. With
     ``enabled=False`` edges are still tracked but never reported.
     """
 
-    EVENT_NAMES = tuple(EVENT_TO_CONTROL_MODE)
+    EVENT_NAMES = EVENT_NAMES
 
     def __init__(self, enabled: bool = True) -> None:
         self.enabled = bool(enabled)
@@ -41,7 +35,7 @@ class ControllerEvents:
 
     def update(self, connected: bool, state: VRInputState) -> dict[str, bool]:
         active = {
-            "lowcmd_start": connected and _pressed(state.right_input.button_second),
+            "teleop_start": connected and _pressed(state.right_input.button_second),
             "stop": connected and _pressed(state.right_input.button_thumbstick),
             "go_home": connected and _pressed(state.left_input.button_thumbstick),
         }
@@ -71,4 +65,4 @@ class ConnectionSessions:
         return self.session_id
 
 
-__all__ = ["BUTTON_PRESSED_THRESHOLD", "EVENT_TO_CONTROL_MODE", "ConnectionSessions", "ControllerEvents"]
+__all__ = ["BUTTON_PRESSED_THRESHOLD", "EVENT_NAMES", "ConnectionSessions", "ControllerEvents"]

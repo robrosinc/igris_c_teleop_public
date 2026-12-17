@@ -17,7 +17,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, Mapping, Optional, Tuple
 
-from igris_c_teleop.link.pipeline.config import PathLike, data_path
+from igris_c_teleop.downlink.config import PathLike, data_path
 
 DEFAULT_TOOLS_CONFIG = Path(__file__).resolve().parent / "calibration_tools.yaml"
 

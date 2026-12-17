@@ -39,8 +39,9 @@ from importlib import resources
 from pathlib import Path
 from typing import Mapping, Sequence
 
-from ..dds import TOPIC_NAMINGS, cyclonedds_xml
 from ..recording.cameras import format_camera_selection, parse_camera_selection
+from ..robot.dds.channel import TOPIC_NAMINGS, cyclonedds_xml
+from ..robot.recording.cameras import CAMERA_STREAMS
 from .targets import DEFAULT_TARGET, TARGETS
 
 logger = logging.getLogger("igris_c_teleop.launcher")
@@ -292,7 +293,7 @@ def build_commands(
         recorder_argv += ["--record_root", str(args.record_root)]
     if args.record_cameras is not None:
         try:
-            cameras = parse_camera_selection(args.record_cameras)
+            cameras = parse_camera_selection(args.record_cameras, CAMERA_STREAMS)
         except ValueError as exc:
             raise SystemExit(f"--record_cameras: {exc}") from exc
         recorder_argv += ["--record_cameras", format_camera_selection(cameras)]

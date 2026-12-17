@@ -9,7 +9,7 @@ conventions are the consumer's concern: pass a ``body_joint_adapter`` (see
 ``network.tcp_device``).
 
 The downlink side (``messages``, ``network.tcp_server``, ``video``,
-``sources``, ``pipeline``, ``network.dds``) and the stereo calibration
+``sources``, ``pipeline``) and the stereo calibration
 package (``calibration``) are imported explicitly by their users.
 ``app/stream.py`` is the process that runs the downlink.
 """

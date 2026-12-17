@@ -33,7 +33,7 @@ same topic name is ignored rather than misread. Layout changes append fields
 and bump the tag; decoders accept longer vectors and reject shorter ones.
 
 This module has no SDK dependency: it works on plain lists so producers,
-consumers and tests share one encoding. :mod:`igris_c_teleop.link.network.dds.teleop`
+consumers and tests share one encoding. :mod:`igris_c_teleop.robot.dds.teleop_signals`
 wraps it in SDK publishers and subscribers.
 """
 

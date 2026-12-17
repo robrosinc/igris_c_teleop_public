@@ -57,9 +57,10 @@ from igris_c_teleop.link.network.calibration_server import (
     static_provider,
     unavailable_reason,
 )
-from igris_c_teleop.link.network.dds.channel import pinned_interfaces
+from igris_c_teleop.robot.dds.channel import pinned_interfaces
 from igris_c_teleop.link.network.tcp_server import DownlinkTcpServer
-from igris_c_teleop.link.pipeline import config
+from igris_c_teleop.app import stream_config
+from igris_c_teleop.downlink import config
 
 JOINT_COUNT = len(types.BODY_JOINT_NAMES)
 ALL_VALID_MASK = (1 << (JOINT_COUNT + 1)) - 1
@@ -482,11 +483,11 @@ def test_config_sections_of_3_1():
         "signals": {"retarget_preview": "none"},
         "dds": {"namespace": "igris_c_x", "topics": {"retarget_preview": "teleop/other"}},
     }
-    cfg = config.build_pump_config(raw)
+    cfg = stream_config.build_pump_config(raw)
     assert cfg.head_rgb.mode == "on"
     assert (cfg.beacon.enable, cfg.beacon.port, cfg.beacon.period_s) == (False, 9203, 0.5)
     assert cfg.beacon.name == "bench" and cfg.beacon.interfaces == ("enp1s0",)
     assert cfg.signals.retarget_preview == "none" and cfg.dds.topics.retarget_preview == "teleop/other"
-    default = config.build_pump_config({"dds": {"namespace": "igris_c_x"}})
+    default = stream_config.build_pump_config({"dds": {"namespace": "igris_c_x"}})
     assert default.head_rgb.mode == "request" and default.beacon.enable and default.beacon.port == 9103
     assert default.signals.retarget_preview == "none"  # a config without the key relays nothing

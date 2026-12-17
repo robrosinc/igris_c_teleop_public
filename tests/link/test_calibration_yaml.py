@@ -3,7 +3,7 @@
 import pytest
 
 from igris_c_teleop.link.calibration import ideal, schema, yaml_io
-from igris_c_teleop.link.pipeline.config import data_path
+from igris_c_teleop.downlink.config import data_path
 from make_calibration import render_ideal_yaml  # <repo>/tools, on sys.path through conftest
 
 pytest.importorskip("yaml")
