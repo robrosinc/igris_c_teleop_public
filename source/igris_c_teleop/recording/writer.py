@@ -2,7 +2,7 @@
 
     <directory>/
       segment.json        selected camera streams, start and end, end reason, counts
-      state.jsonl         one row per recorder tick (recording/rows.py)
+      state.jsonl         one row per recorder tick (the ``build_row`` the caller gives)
       images.jsonl        one line per stored camera frame
       camera_info.jsonl   one line per distinct calibration
       <stream>/<capture stamp ns>.jpg   the frame exactly as the robot sent it
@@ -19,6 +19,7 @@ import errno
 import hashlib
 import json
 import logging
+import math
 import os
 import queue
 import struct
@@ -26,12 +27,9 @@ import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
-from .rows import TELEOP_MODE, build_state_row, json_safe
-
-if TYPE_CHECKING:
-    from ..dds.robot_topics import CameraCalibration, CameraFrame, Received, RobotSnapshot
+import numpy as np
 
 logger = logging.getLogger("igris_c_teleop.recording")
 
@@ -88,18 +86,47 @@ def image_size(data: bytes) -> tuple[int, int] | None:
     return None
 
 
+def json_safe(value: Any) -> Any:
+    """JSON-ready copy: NaN and infinity become None, arrays become lists, unknown objects their repr."""
+
+    if isinstance(value, np.ndarray):
+        if value.dtype.kind == "f" and np.isfinite(value).all():
+            return value.tolist()
+        return json_safe(value.tolist())
+    if isinstance(value, np.generic):
+        value = value.item()
+    if value is None or isinstance(value, (bool, int, str)):
+        return value
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, dict):
+        return {str(key): json_safe(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return [json_safe(item) for item in value]
+    return repr(value)
+
+
 def _line(stream, value: Any) -> None:
     stream.write(json.dumps(json_safe(value), allow_nan=False, separators=(",", ":")) + "\n")
     stream.flush()
 
 
 class SegmentWriter:
-    """Writes one recording. ``record`` never blocks; ``request_close`` lets the thread finish the queue."""
+    """Writes one recording. ``record`` never blocks; ``request_close`` lets the thread finish the queue.
+
+    ``build_row(snapshot, record_index=, record_epoch_ns=, monotonic_s=)`` makes the ``state.jsonl`` row of
+    one tick (the robot's row format: ``robot.recording.rows.build_state_row``). ``streams`` are the
+    selected :class:`~.cameras.CameraStream` entries; the frames passed to ``record`` carry ``value``
+    (``stream``, ``stamp_ns``, ``encoding``, ``frame_id``, ``data``) and ``received_at``, the
+    calibrations ``value`` (``width``, ``height``, ``K``, ``D``, ``distortion_model``, ``stamp_ns``,
+    ``frame_id``).
+    """
 
     def __init__(
         self,
         directory: Path,
         *,
+        build_row: Callable[..., dict[str, Any]],
         streams: Sequence[Any] = (),
         meta: Mapping[str, Any] | None = None,
         max_queue: int = DEFAULT_MAX_QUEUE,
@@ -108,6 +135,7 @@ class SegmentWriter:
         if max_queue < 1:
             raise ValueError("max_queue must be positive")
         self.directory = Path(directory)
+        self._build_row = build_row
         self._streams = {stream.name: stream for stream in streams}
         self._wall_ns = wall_ns
         self._queue: queue.Queue = queue.Queue(maxsize=int(max_queue))
@@ -161,12 +189,11 @@ class SegmentWriter:
 
     def record(
         self,
-        snapshot: "RobotSnapshot",
-        frames: Sequence["Received[CameraFrame]"] = (),
-        camera_info: Mapping[str, "Received[CameraCalibration]"] | None = None,
+        snapshot: Any,
+        frames: Sequence[Any] = (),
+        camera_info: Mapping[str, Any] | None = None,
         *,
         now: float,
-        mode: str = TELEOP_MODE,
     ) -> bool:
         """Queue one row with the camera frames that arrived since the last one; False when it was dropped."""
 
@@ -174,9 +201,7 @@ class SegmentWriter:
             self.rows_dropped += 1
             return False
         self._serial += 1  # a dropped row leaves a gap in record_index
-        row = build_state_row(
-            snapshot, record_index=self._serial, record_epoch_ns=self._wall_ns(), monotonic_s=now, mode=mode
-        )
+        row = self._build_row(snapshot, record_index=self._serial, record_epoch_ns=self._wall_ns(), monotonic_s=now)
         try:
             self._queue.put_nowait((row, tuple(frames), dict(camera_info or {})))
         except queue.Full:
@@ -266,7 +291,7 @@ class SegmentWriter:
                 return
             self._write_frame(row["record_index"], sample, infos)
 
-    def _write_frame(self, record_index: int, sample: "Received[CameraFrame]", infos: dict) -> None:
+    def _write_frame(self, record_index: int, sample: Any, infos: dict) -> None:
         frame = sample.value
         stream = self._streams.get(frame.stream)
         if stream is None:
@@ -330,7 +355,7 @@ class SegmentWriter:
             return
         self.images += 1
 
-    def _save_info(self, camera: str, sample: "Received[CameraCalibration] | None") -> str | None:
+    def _save_info(self, camera: str, sample: Any) -> str | None:
         """Write a calibration once and return its id; the id is hit-execution's hash of the same fields."""
 
         if sample is None:
@@ -372,4 +397,12 @@ class SegmentWriter:
             self._fail(error)
 
 
-__all__ = ["DEFAULT_MAX_QUEUE", "RECORDING_FORMAT", "SEGMENT_FILE", "SegmentWriter", "image_extension", "image_size"]
+__all__ = [
+    "DEFAULT_MAX_QUEUE",
+    "RECORDING_FORMAT",
+    "SEGMENT_FILE",
+    "SegmentWriter",
+    "image_extension",
+    "image_size",
+    "json_safe",
+]

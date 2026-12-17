@@ -60,7 +60,7 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     args = parse_args(argv)
     cal = ideal_stereo_from_fovy(args.width, args.height, args.fovy, args.toe_out_deg, args.baseline_mm)
     if args.output is None:
-        from igris_c_teleop.link.pipeline.config import data_path
+        from igris_c_teleop.downlink.config import data_path
 
         args.output = data_path(f"calibration/{DEFAULT_OUTPUT_NAME}")
     args.output.parent.mkdir(parents=True, exist_ok=True)

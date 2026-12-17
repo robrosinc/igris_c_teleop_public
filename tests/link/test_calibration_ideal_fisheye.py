@@ -7,7 +7,8 @@ import pytest
 
 from igris_c_teleop.link.calibration import ideal
 from igris_c_teleop.link.calibration.schema import validate_calibration
-from igris_c_teleop.link.pipeline import config
+from igris_c_teleop.app.stream_config import load_pump_config
+from igris_c_teleop.downlink import config
 
 pytest.importorskip("yaml")
 
@@ -59,7 +60,7 @@ def test_fisheye_rejects_bad_focal(bad):
 
 
 def test_packaged_isaac_target_loads():
-    cfg = config.load_pump_config(config.default_config_path(), "isaac")
+    cfg = load_pump_config(config.default_config_path(), "isaac")
     rig = cfg.calibration.ideal
     assert cfg.calibration.provider == "ideal_from_config"
     assert rig.model == "fisheye_equidistant" and rig.focal_px == pytest.approx(288.89)
@@ -72,11 +73,11 @@ def test_packaged_isaac_target_loads():
 def test_ideal_model_defaults_to_pinhole_and_rejects_unknown(tmp_path):
     path = tmp_path / "s.yaml"
     path.write_text("calibration: {provider: ideal_from_config}\n", encoding="utf-8")
-    cfg = config.load_pump_config(path)
+    cfg = load_pump_config(path)
     assert cfg.calibration.ideal.model == "pinhole" and cfg.calibration.ideal.focal_px is None
     path.write_text("calibration: {provider: ideal_from_config, ideal: {model: orthographic}}\n", encoding="utf-8")
     with pytest.raises(config.ConfigError):
-        config.load_pump_config(path)
+        load_pump_config(path)
 
 
 def test_fisheye_model_requires_focal_px(tmp_path):
@@ -85,4 +86,4 @@ def test_fisheye_model_requires_focal_px(tmp_path):
         "calibration: {provider: ideal_from_config, ideal: {model: fisheye_equidistant}}\n", encoding="utf-8"
     )
     with pytest.raises(config.ConfigError):
-        config.load_pump_config(path)
+        load_pump_config(path)

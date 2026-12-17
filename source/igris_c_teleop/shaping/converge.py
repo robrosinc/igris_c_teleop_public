@@ -48,9 +48,10 @@ Triggers (each starts, or restarts, the ramp):
   Active jumps to the live pose. ``reconnect_trigger=False`` restores the rule
   before 2026-12-10: only a headset that sends no ``teleop_state`` (pre-2.1)
   triggers on the connection edge;
-* the robot enters the low-level family (``ROBOT_STATE_LOW`` /
-  ``ROBOT_STATE_WALK_LOW`` on the ``robotstate`` topic) from another mode,
-  e.g. right B after a HOME preset while the headset stayed Active.
+* the robot enters the low-level family (``low_level_modes``, the robot's
+  state values from ``robot.modes``) from another mode, e.g. right B after a
+  HOME preset while the headset stayed Active. Without ``low_level_modes`` (or
+  without robot modes) this trigger is off.
 
 A ramp always starts from a fresh ``LowState``. A trigger without one (older
 than ``lowstate_max_age_s`` or none received) waits: the gate holds the last
@@ -88,26 +89,10 @@ from .ramp import JointRamp, RateLimiter
 
 logger = logging.getLogger("igris_c_teleop.shaping.converge")
 
-# igris_c_sdk RobotState_.state() values of the modes in which lowcmd drives the joints.
-# Mirrors ROBOT_STATE_LOW / ROBOT_STATE_WALK_LOW of the pinned SDK (checked at start-up
-# against the binding when available, see ``low_level_modes_from_sdk``).
-DEFAULT_LOW_LEVEL_MODES: frozenset[int] = frozenset({3, 6})
-
 TRIGGER_RESUME = "teleop_state RESUMING"
 TRIGGER_CONNECT = "skeleton connected (no teleop_state from this headset)"
 TRIGGER_RECONNECT = "skeleton (re)connected"
 TRIGGER_LOW_LEVEL = "robot entered low-level control"
-
-
-def low_level_modes_from_sdk(sdk) -> frozenset[int]:
-    """The low-level mode set from the binding's constants, else the pinned defaults."""
-
-    modes = set()
-    for name in ("ROBOT_STATE_LOW", "ROBOT_STATE_WALK_LOW"):
-        value = getattr(sdk, name, None)
-        if value is not None:
-            modes.add(int(value))
-    return frozenset(modes) if modes else DEFAULT_LOW_LEVEL_MODES
 
 
 WAITING_LOG_PERIOD_S = 2.0
@@ -252,7 +237,7 @@ class ConvergeGate:
         max_rate: float = 0.6,
         hand_rate: float = 1.0,
         lowstate_max_age_s: float = 0.5,
-        low_level_modes: frozenset[int] = DEFAULT_LOW_LEVEL_MODES,
+        low_level_modes: frozenset[int] = frozenset(),
         enabled: bool = True,
         settle_tol: float = 0.02,
         in_step: bool = True,
@@ -518,7 +503,6 @@ class ConvergeGate:
 __all__ = [
     "CONVERGE_JOINT_SETS",
     "DEFAULT_FOOT_BODIES",
-    "DEFAULT_LOW_LEVEL_MODES",
     "TRIGGER_CONNECT",
     "TRIGGER_LOW_LEVEL",
     "TRIGGER_RECONNECT",
@@ -529,5 +513,4 @@ __all__ = [
     "FeetAnchoredRoot",
     "ResumeEdge",
     "converge_qpos_indices",
-    "low_level_modes_from_sdk",
 ]

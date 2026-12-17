@@ -9,7 +9,8 @@ One ``tick`` per recorder period:
 * ``recording/state`` is published on every change and once per ``state_period_s``, which is what
   the stream shows on the headset.
 
-No SDK here: the topic readers, the controller subscriber and the state publisher are passed in.
+No SDK and no robot facts here: the topic readers, the controller subscriber, the state publisher and the
+row format (``build_row``) are passed in; the camera table comes with the selection.
 """
 
 from __future__ import annotations
@@ -24,7 +25,7 @@ from typing import Any
 
 from ..link.messages.teleop_dds import RecordingStateSample, RecordToggleTracker
 
-from .cameras import CAMERA_STREAMS, CameraSelection, format_camera_selection
+from .cameras import CameraSelection, format_camera_selection
 from .writer import DEFAULT_MAX_QUEUE, SegmentWriter
 
 logger = logging.getLogger("igris_c_teleop.recording")
@@ -66,10 +67,11 @@ class RecorderSession:
         self,
         *,
         config: RecorderConfig,
-        topics: Any,  # dds.robot_topics.RobotTopics
+        topics: Any,  # robot.dds.robot_topics.RobotTopics
         controller: Any,  # link ControllerStateSubscriber: latest() -> (sample, received monotonic), count
         publisher: Any,  # link RecordingStatePublisher: publish(RecordingStateSample)
         selection: CameraSelection,
+        build_row: Callable[..., dict[str, Any]],  # robot.recording.rows.build_state_row
         meta: Mapping[str, Any] | None = None,
         clock: Callable[[], float] = time.monotonic,
         wall_ns: Callable[[], int] = time.time_ns,
@@ -82,6 +84,7 @@ class RecorderSession:
         self.controller = controller
         self.publisher = publisher
         self.selection = selection
+        self._build_row = build_row
         self._meta = dict(meta or {})
         self._clock = clock
         self._wall_ns = wall_ns
@@ -115,7 +118,7 @@ class RecorderSession:
         return self._index if self.recording else None
 
     def _streams(self) -> list[Any]:
-        return [CAMERA_STREAMS[name] for name in self.selection.active]
+        return self.selection.streams()
 
     def tick(self) -> None:
         now = self._clock()
@@ -189,6 +192,7 @@ class RecorderSession:
         try:
             writer = self._writer_factory(
                 directory,
+                build_row=self._build_row,
                 streams=streams,
                 max_queue=self.config.max_queue,
                 meta=dict(

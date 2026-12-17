@@ -5,7 +5,7 @@ import math
 import pytest
 
 from igris_c_teleop.link.calibration import fov, ideal
-from igris_c_teleop.link.pipeline.config import data_path
+from igris_c_teleop.downlink.config import data_path
 
 pytest.importorskip("yaml")
 from igris_c_teleop.link.calibration.yaml_io import load_unreal_yaml  # noqa: E402

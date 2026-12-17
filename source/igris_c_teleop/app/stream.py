@@ -41,6 +41,9 @@ import socket
 import threading
 from typing import List, Optional, Sequence
 
+from ..downlink.config import HEAD_RGB_MODES, EncoderConfig, parse_head_rgb_mode, resolve_config_path
+from ..downlink.pump import REQUEST_GATE, REQUEST_IGNORE, REQUEST_SUBSCRIBE, StreamPump
+from ..downlink.robot_state import DdsStateBuffers, RobotStateAssembler, SignalsProvider
 from ..link.calibration.ideal import ideal_stereo_fisheye_from_focal, ideal_stereo_from_fovy
 from ..link.calibration.schema import CalibrationNotReady
 from ..link.messages.beacon import BeaconInfo
@@ -54,18 +57,9 @@ from ..link.network.calibration_server import (
     yaml_file_provider,
 )
 from ..link.network.tcp_server import DownlinkTcpServer
-from ..link.pipeline.config import (
-    HEAD_RGB_MODES,
-    EncoderConfig,
-    PumpConfig,
-    load_pump_config,
-    parse_head_rgb_mode,
-    resolve_config_path,
-)
-from ..link.pipeline.pump import REQUEST_GATE, REQUEST_IGNORE, REQUEST_SUBSCRIBE, StreamPump
-from ..link.pipeline.robot_state import DdsStateBuffers, RobotStateAssembler, SignalsProvider
-from ..link.sources.dds_camera import DdsCameraSource
 from ..link.video.encoder import resolve_h264_encoder
+from ..robot.camera import DdsCameraSource
+from .stream_config import PumpConfig, load_pump_config
 from .targets import DEFAULT_TARGET, TARGETS
 
 logger = logging.getLogger("igris_c_teleop.stream")
@@ -77,14 +71,10 @@ class DdsRuntime:
     """The process-wide DDS participant plus the robot-state, recording-state and feedback subscriptions."""
 
     def __init__(self, cfg: PumpConfig) -> None:
-        from ..link.network.dds import (
-            DdsChannel,
-            MotionFeedbackSubscriber,
-            RecordingStateSubscriber,
-            pinned_interfaces,
-            start_state_subscriptions,
-        )
         from ..link.utils.time_sync import StampedRingBuffer
+        from ..robot.dds.channel import DdsChannel, pinned_interfaces
+        from ..robot.dds.subscribers import start_state_subscriptions
+        from ..robot.dds.teleop_signals import MotionFeedbackSubscriber, RecordingStateSubscriber
 
         self.channel = DdsChannel.create(
             domain_id=cfg.dds.domain_id,
@@ -100,7 +90,7 @@ class DdsRuntime:
             hand_command=StampedRingBuffer(cap, name="hand_command"),
         )
         self.subscriptions = start_state_subscriptions(
-            self.channel, cfg.dds.topics, self.buffers, needed=cfg.robot_state.dds_subscriptions()
+            self.channel, cfg.dds.topics, self.buffers, needed=cfg.dds_subscriptions()
         )
         # Signals.recording from the recorder's recording/state topic, Signals.converging /
         # arm_hold_* from the teleop producer's teleop/motion_feedback topic (messages.teleop_dds).
@@ -123,7 +113,7 @@ class DdsRuntime:
     def start_preview_relay(self, server: DownlinkTcpServer) -> None:
         """Relay the producer's ``teleop/retarget_preview`` samples to the headset as RetargetPreview records."""
 
-        from ..link.network.dds import RetargetPreviewSubscriber
+        from ..robot.dds.teleop_signals import RetargetPreviewSubscriber
 
         self.retarget_preview = RetargetPreviewSubscriber(
             self.channel.sdk, self._sdk_topics.retarget_preview, on_sample=server.send_preview
@@ -402,12 +392,14 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
                 else "always sent",
             )
         logger.info(
-            "Listening on %s:%d (target %s, encoder %s, robot_state %s). Waiting for headset...",
+            "Listening on %s:%d (target %s, encoder %s, robot_state %s, reference_topic %s). "
+            "Waiting for headset...",
             cfg.stream.host,
             server.port,
             args.target,
             cfg.encoder.codec,
             cfg.robot_state,
+            cfg.reference_topic,
         )
         pump.run(stop)
     finally:

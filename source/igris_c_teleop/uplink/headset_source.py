@@ -17,7 +17,8 @@ import numpy as np
 
 from ..link.messages.framing import UPLINK_MAX_PAYLOAD_BYTES, FramingError, RecordReader
 from ..link.messages.uplink import UplinkKind, parse_uplink
-from ..link.network.tcp_device import TcpVRDevice, decode_operator_payload
+from ..link.network.tcp_device import UplinkTcpServer, decode_operator_payload
+from ..link.network.uplink_control import UplinkControl
 from ..link.types import BODY_JOINT_NAMES, VRInputState
 from .joint_convention import to_ik_convention
 
@@ -49,7 +50,7 @@ def iter_operator_payloads(data: bytes) -> Iterator[bytes]:
 
 
 class RecordingFileSource:
-    """Replays an uplink recording with the ``TcpVRDevice`` polling interface.
+    """Replays an uplink recording with the ``UplinkTcpServer`` polling interface.
 
     Each ``advance`` call yields the next decodable record (looping at the
     end), so the replay runs at the caller's tick rate rather than the recorded
@@ -94,10 +95,15 @@ class RecordingFileSource:
         return len(self._payloads)
 
 
-def open_live_device(host: str, port: int, stale_timeout: float) -> TcpVRDevice:
-    """Uplink TCP server the headset connects to, with the IK joint convention applied."""
+def open_live_device(
+    host: str, port: int, stale_timeout: float, control: UplinkControl | None = None
+) -> UplinkTcpServer:
+    """Uplink TCP server the headset connects to, with the IK joint convention applied; ``control`` carries the
+    control plane of a 3.2 headset (None: the PC writes nothing on this connection)."""
 
-    return TcpVRDevice(host=host, port=port, stale_timeout=stale_timeout, body_joint_adapter=to_ik_convention)
+    return UplinkTcpServer(
+        host=host, port=port, stale_timeout=stale_timeout, body_joint_adapter=to_ik_convention, control=control
+    )
 
 
 def build_human_data(state: VRInputState) -> dict[str, list[np.ndarray]]:

@@ -29,6 +29,10 @@ class DownlinkKind(enum.IntEnum):
     RETARGET_PREVIEW = _fb.Message.RetargetPreview
     CALIBRATION_UNAVAILABLE = _fb.Message.CalibrationUnavailable
     BEACON = _fb.Message.Beacon
+    # 3.2, sent on the uplink connection (9102)
+    CONTROL_CATALOG = _fb.Message.ControlCatalog
+    CONTROL_STATUS = _fb.Message.ControlStatus
+    CONTROL_RESULT = _fb.Message.ControlResult
 
 
 @dataclass(frozen=True)

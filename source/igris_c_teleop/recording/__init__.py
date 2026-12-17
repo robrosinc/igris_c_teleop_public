@@ -1,13 +1,11 @@
 """Teleoperation recording: what the robot publishes over DDS, stored while the operator records.
 
-``cameras`` names the camera streams and holds the selection, ``rows`` builds a state row, ``writer``
-stores one recording, ``session`` turns the headset's record toggles into recordings. The process
-that runs them is ``app/recorder.py``.
+``cameras`` describes a camera stream and holds the selection, ``writer`` stores one recording,
+``session`` turns the headset's record toggles into recordings. No robot facts here: the robot's camera
+table and its state row come from ``robot.recording``. The process that runs them is ``app/recorder.py``.
 """
 
 from .cameras import (
-    CAMERA_STREAMS,
-    DEFAULT_CAMERA_SELECTION,
     NO_CAMERAS,
     CameraSelection,
     CameraStream,
@@ -18,8 +16,6 @@ from .session import RecorderConfig, RecorderSession
 from .writer import SegmentWriter
 
 __all__ = [
-    "CAMERA_STREAMS",
-    "DEFAULT_CAMERA_SELECTION",
     "NO_CAMERAS",
     "CameraSelection",
     "CameraStream",

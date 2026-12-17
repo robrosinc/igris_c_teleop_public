@@ -25,21 +25,18 @@ import signal
 import time
 from pathlib import Path
 
-from ..dds.channel import TOPIC_NAMINGS, DdsChannel
 from ..link.messages.teleop_dds import CONTROLLER_TOPIC as DEFAULT_CONTROLLER_TOPIC
 from ..link.messages.teleop_dds import RECORDING_STATE_TOPIC as DEFAULT_RECORDING_STATE_TOPIC
-from ..link.network.dds.teleop import ControllerStateSubscriber, RecordingStatePublisher, RecordingStateSubscriber
-from ..dds.cmd_vel import DEFAULT_CMD_VEL_TOPIC
-from ..dds.hand_cmd import DEFAULT_HAND_TOPIC
-from ..dds.robot_topics import DEFAULT_HANDSTATE_TOPIC, DEFAULT_LOWCMD_TOPIC, RobotTopicNames, RobotTopics
-from ..dds.state_readers import DEFAULT_LOWSTATE_TOPIC, DEFAULT_ROBOTSTATE_TOPIC
-from ..recording.cameras import (
-    DEFAULT_CAMERA_SELECTION,
-    CameraSelection,
-    format_camera_selection,
-    parse_camera_selection,
-)
+from ..recording.cameras import CameraSelection, format_camera_selection, parse_camera_selection
 from ..recording.session import RecorderConfig, RecorderSession, free_bytes
+from ..robot.dds.channel import TOPIC_NAMINGS, DdsChannel
+from ..robot.dds.cmd_vel import DEFAULT_CMD_VEL_TOPIC
+from ..robot.dds.hand_cmd import DEFAULT_HAND_TOPIC
+from ..robot.dds.robot_topics import DEFAULT_HANDSTATE_TOPIC, DEFAULT_LOWCMD_TOPIC, RobotTopicNames, RobotTopics
+from ..robot.dds.state_readers import DEFAULT_LOWSTATE_TOPIC, DEFAULT_ROBOTSTATE_TOPIC
+from ..robot.dds.teleop_signals import ControllerStateSubscriber, RecordingStatePublisher, RecordingStateSubscriber
+from ..robot.recording.cameras import CAMERA_STREAMS, DEFAULT_CAMERA_SELECTION
+from ..robot.recording.rows import build_state_row
 
 logger = logging.getLogger("igris_c_teleop.recorder")
 
@@ -157,7 +154,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.max_queue < 1:
         raise SystemExit("--max_queue must be positive.")
     try:
-        selection = CameraSelection(parse_camera_selection(args.record_cameras))
+        selection = CameraSelection(parse_camera_selection(args.record_cameras, CAMERA_STREAMS), table=CAMERA_STREAMS)
     except ValueError as exc:
         raise SystemExit(f"--record_cameras: {exc}") from exc
     record_root = Path(args.record_root).expanduser()
@@ -194,6 +191,8 @@ def main(argv: list[str] | None = None) -> int:
             )
         except ValueError as exc:
             raise SystemExit(f"--dds_*: {exc}") from exc
+        except (ImportError, RuntimeError) as exc:  # no SDK, or the factory did not initialize
+            raise SystemExit(str(exc)) from exc
         state_topic = channel.resolve(args.recording_state_dds_topic)
         if not args.no_duplicate_check and _other_recorder_present(channel, args.recording_state_dds_topic):
             logger.error(
@@ -230,6 +229,7 @@ def main(argv: list[str] | None = None) -> int:
             controller=controller,
             publisher=publisher,
             selection=selection,
+            build_row=build_state_row,
             meta=dict(
                 namespace=args.dds_namespace,
                 domain_id=args.dds_domain_id,
